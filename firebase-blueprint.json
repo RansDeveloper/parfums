@@ -239,8 +239,7 @@
           "description": "Selected payment method",
           "enum": [
             "Midtrans (QRIS, VA, E-Wallet, Kartu)",
-            "DANA",
-            "Transfer bank (konfirmasi manual)"
+            "DANA"
           ]
         },
         "items": {

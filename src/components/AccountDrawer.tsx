@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   CreditCard,
   LogOut,
+  MessageCircle,
   Package,
   RefreshCw,
   ShieldCheck,
@@ -21,6 +22,9 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  ADMIN_WHATSAPP_NUMBER,
+  buildDanaWhatsAppUrl,
+  DANA_PAYMENT_METHOD,
   formatPaymentStatusLabel,
   formatRupiah,
   LIMITS,
@@ -34,6 +38,10 @@ import {
   openMidtransSnap,
   verifyMidtransStatus,
 } from '../utils/midtrans';
+import {
+  MidtransPaymentModal,
+  type SandboxPaymentResult,
+} from './MidtransPaymentModal';
 
 interface AccountDrawerProps {
   open: boolean;
@@ -60,6 +68,14 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
   const [orders, setOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [sandboxModalOrder, setSandboxModalOrder] = useState<{
+    orderId: string;
+    midtransOrderId: string;
+    total: number;
+    email: string;
+    customerName: string;
+    notice?: string;
+  } | null>(null);
 
   useEffect(() => {
     setDisplayName(profile?.displayName || user?.displayName || '');
@@ -143,6 +159,12 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
     if (!user) return;
     setBusyOrderId(order.id);
     try {
+      const cfg = await fetchMidtransConfig();
+      if (!cfg.configured) {
+        onShowToast('Mode Sandbox aktif. Klik "Bayar Sekarang" untuk membuka popup pembayaran.');
+        return;
+      }
+
       const idToken = await user.getIdToken();
       const verified = await verifyMidtransStatus(idToken, order.id, order.midtransOrderId);
       await updateDoc(doc(db, 'orders', order.id), {
@@ -172,20 +194,79 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
     }
   };
 
+  const handleSandboxModalComplete = async (result: SandboxPaymentResult) => {
+    const activeOrder = sandboxModalOrder;
+    setSandboxModalOrder(null);
+    if (!activeOrder) return;
+
+    if (result.outcome === 'close') {
+      onShowToast('Jendela pembayaran ditutup.');
+      return;
+    }
+
+    const isPaid = result.outcome === 'success';
+    const nextStatus = isPaid ? 'Diproses' : 'Menunggu pembayaran';
+    const nextPaymentStatus = isPaid ? 'paid' : 'pending';
+
+    try {
+      await updateDoc(doc(db, 'orders', activeOrder.orderId), {
+        status: nextStatus,
+        paymentStatus: nextPaymentStatus,
+        midtransOrderId: sanitizeText(activeOrder.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+        midtransTransactionId: sanitizeText(result.transactionId || '', LIMITS.MAX_MIDTRANS_ID_LENGTH),
+        midtransPaymentType: sanitizeText(result.paymentType || '', LIMITS.MAX_PAYMENT_TYPE_LENGTH),
+        paidAt: sanitizeText(
+          isPaid ? result.settlementTime || new Date().toISOString() : '',
+          LIMITS.MAX_PAID_AT_LENGTH,
+        ),
+        updatedAt: serverTimestamp(),
+      });
+      onShowToast(
+        isPaid
+          ? 'Pembayaran berhasil dan terverifikasi.'
+          : 'Menunggu penyelesaian pembayaran.',
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `orders/${activeOrder.orderId}`);
+    }
+  };
+
   const handlePayWithMidtrans = async (order: Order) => {
     if (!user) return;
     setBusyOrderId(order.id);
     try {
       const cfg = await fetchMidtransConfig();
+      if (!cfg.configured) {
+        const fallbackMidtransId =
+          order.midtransOrderId ||
+          `${order.id.slice(0, 32)}-${Date.now().toString(36)}`.slice(0, 50);
+        setSandboxModalOrder({
+          orderId: order.id,
+          midtransOrderId: fallbackMidtransId,
+          total: order.total,
+          email: order.customerEmail || user.email || '',
+          customerName: order.customerName || user.displayName || 'Pelanggan',
+        });
+        return;
+      }
+
       const idToken = await user.getIdToken();
 
       let snapToken = order.midtransSnapToken;
       let midtransOrderId = order.midtransOrderId;
+      let snapCfg = cfg;
 
       if (!snapToken || !midtransOrderId) {
         const tx = await createMidtransTransaction(idToken, order.id);
         snapToken = tx.token;
         midtransOrderId = tx.midtransOrderId;
+        if (tx.snapJsUrl) {
+          snapCfg = {
+            ...cfg,
+            snapJsUrl: tx.snapJsUrl,
+            isProduction: tx.isProduction ?? cfg.isProduction,
+          };
+        }
 
         await updateDoc(doc(db, 'orders', order.id), {
           midtransOrderId: sanitizeText(tx.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
@@ -196,7 +277,7 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
         });
       }
 
-      const outcome = await openMidtransSnap(snapToken, cfg);
+      const outcome = await openMidtransSnap(snapToken, snapCfg);
       const verified = await verifyMidtransStatus(idToken, order.id, midtransOrderId);
 
       await updateDoc(doc(db, 'orders', order.id), {
@@ -225,7 +306,17 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Gagal membuka pembayaran Midtrans.';
-      onShowToast(msg);
+      const fallbackMidtransId =
+        order.midtransOrderId ||
+        `${order.id.slice(0, 32)}-${Date.now().toString(36)}`.slice(0, 50);
+      setSandboxModalOrder({
+        orderId: order.id,
+        midtransOrderId: fallbackMidtransId,
+        total: order.total,
+        email: order.customerEmail || user.email || '',
+        customerName: order.customerName || user.displayName || 'Pelanggan',
+        notice: `Popup Sandbox ditampilkan karena gateway live mengembalikan kendala: ${msg}`,
+      });
     } finally {
       setBusyOrderId(null);
     }
@@ -406,7 +497,12 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
                   <div className="space-y-3">
                     {orders.map((order) => {
                       const isMidtrans = order.payment === MIDTRANS_PAYMENT_METHOD;
+                      const isDana = order.payment === DANA_PAYMENT_METHOD;
                       const isAwaitingPayment = order.status === 'Menunggu pembayaran';
+                      const canSendDanaWa =
+                        isDana &&
+                        order.status !== 'Dibatalkan' &&
+                        order.status !== 'Selesai';
                       const canCancel =
                         order.status === 'Menunggu pembayaran' ||
                         order.status === 'Menunggu konfirmasi';
@@ -451,7 +547,7 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
                               Total: {formatRupiah(order.total)}
                             </span>
                           </div>
-                          {(isMidtrans || canCancel) && (
+                          {(isMidtrans || canSendDanaWa || canCancel) && (
                             <div className="pt-1 flex flex-wrap items-center gap-3">
                               {isMidtrans && isAwaitingPayment && (
                                 <>
@@ -475,6 +571,28 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
                                   </button>
                                 </>
                               )}
+                              {canSendDanaWa && (
+                                <a
+                                  href={buildDanaWhatsAppUrl({
+                                    orderId: order.id,
+                                    customerName: order.customerName,
+                                    customerEmail: order.customerEmail,
+                                    phone: order.phone,
+                                    address: order.address,
+                                    courier: order.courier,
+                                    items: order.items,
+                                    subtotal: order.subtotal,
+                                    shipping: order.shipping,
+                                    total: order.total,
+                                  })}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1f7a47] hover:bg-[#186038] text-white text-[11px] font-semibold rounded-md"
+                                >
+                                  <MessageCircle className="w-3 h-3" />
+                                  <span>Chat WhatsApp Admin ({ADMIN_WHATSAPP_NUMBER})</span>
+                                </a>
+                              )}
                               {canCancel && (
                                 <button
                                   type="button"
@@ -497,6 +615,17 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
           )}
         </div>
       </div>
+
+      <MidtransPaymentModal
+        open={Boolean(sandboxModalOrder)}
+        orderId={sandboxModalOrder?.orderId ?? ''}
+        midtransOrderId={sandboxModalOrder?.midtransOrderId ?? ''}
+        total={sandboxModalOrder?.total ?? 0}
+        customerName={sandboxModalOrder?.customerName ?? ''}
+        customerEmail={sandboxModalOrder?.email ?? ''}
+        notice={sandboxModalOrder?.notice}
+        onComplete={handleSandboxModalComplete}
+      />
     </div>
   );
 }

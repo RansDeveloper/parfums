@@ -27,11 +27,13 @@ export const COURIER_OPTIONS = [
 ] as const;
 
 export const MIDTRANS_PAYMENT_METHOD = 'Midtrans (QRIS, VA, E-Wallet, Kartu)' as const;
+export const DANA_PAYMENT_METHOD = 'DANA' as const;
+export const ADMIN_WHATSAPP_NUMBER = '085715874606' as const;
+export const ADMIN_WHATSAPP_WA_NUMBER = '6285715874606' as const;
 
 export const PAYMENT_METHODS = [
   MIDTRANS_PAYMENT_METHOD,
-  'DANA',
-  'Transfer bank (konfirmasi manual)',
+  DANA_PAYMENT_METHOD,
 ] as const;
 
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -168,4 +170,52 @@ export function formatPaymentStatusLabel(status?: PaymentStatus): string {
     default:
       return 'Belum Dibayar';
   }
+}
+
+export interface DanaWhatsAppOrderInput {
+  orderId: string;
+  customerName: string;
+  customerEmail: string;
+  phone: string;
+  address: string;
+  courier: string;
+  items: Array<{ name: string; price: number; quantity: number }>;
+  subtotal: number;
+  shipping: number;
+  total: number;
+}
+
+export function buildDanaWhatsAppMessage(order: DanaWhatsAppOrderInput): string {
+  const itemLines = order.items
+    .map(
+      (item, index) =>
+        `${index + 1}. ${item.name} × ${item.quantity} = ${formatRupiah(item.price * item.quantity)}`,
+    )
+    .join('\n');
+
+  return [
+    'Halo Admin High Parfums, saya ingin konfirmasi pesanan pembayaran *DANA*:',
+    '',
+    `ID Pesanan: #${order.orderId}`,
+    `Nama Penerima: ${order.customerName}`,
+    `No. WhatsApp: ${order.phone}`,
+    `Email Akun: ${order.customerEmail}`,
+    `Alamat Pengiriman: ${order.address}`,
+    `Kurir: ${order.courier}`,
+    '',
+    'Rincian Produk:',
+    itemLines,
+    '',
+    `Subtotal: ${formatRupiah(order.subtotal)}`,
+    `Ongkir: ${formatRupiah(order.shipping)}`,
+    `*Total Pembayaran: ${formatRupiah(order.total)}*`,
+    'Metode Pembayaran: DANA',
+    '',
+    'Mohon informasi nomor/QR DANA untuk penyelesaian pembayaran. Terima kasih.',
+  ].join('\n');
+}
+
+export function buildDanaWhatsAppUrl(order: DanaWhatsAppOrderInput): string {
+  const message = buildDanaWhatsAppMessage(order);
+  return `https://wa.me/${ADMIN_WHATSAPP_WA_NUMBER}?text=${encodeURIComponent(message)}`;
 }

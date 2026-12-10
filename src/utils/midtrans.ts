@@ -12,6 +12,8 @@ export interface MidtransTransactionResponse {
   redirectUrl: string;
   midtransOrderId: string;
   grossAmount: number;
+  isProduction?: boolean;
+  snapJsUrl?: string;
 }
 
 export interface MidtransVerifyResponse {

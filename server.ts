@@ -59,27 +59,62 @@ interface MidtransNotificationRecord {
 
 const verifiedNotifications = new Map<string, MidtransNotificationRecord>();
 
-function getMidtransSettings() {
-  const serverKey = (process.env.MIDTRANS_SERVER_KEY ?? '').trim();
-  const clientKey = (process.env.MIDTRANS_CLIENT_KEY ?? '').trim();
-  const isProduction =
-    (process.env.MIDTRANS_IS_PRODUCTION ?? '').trim().toLowerCase() === 'true';
+function cleanEnv(value?: string): string {
+  return (value ?? '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .trim();
+}
 
+function buildMidtransUrls(isProduction: boolean) {
   const snapBaseUrl = isProduction
     ? 'https://app.midtrans.com'
     : 'https://app.sandbox.midtrans.com';
   const apiBaseUrl = isProduction
     ? 'https://api.midtrans.com'
     : 'https://api.sandbox.midtrans.com';
+  return {
+    snapBaseUrl,
+    apiBaseUrl,
+    snapJsUrl: `${snapBaseUrl}/snap/snap.js`,
+  };
+}
+
+function getMidtransSettings(overrideProduction?: boolean) {
+  const serverKey = cleanEnv(process.env.MIDTRANS_SERVER_KEY);
+  const clientKey = cleanEnv(process.env.MIDTRANS_CLIENT_KEY);
+  const rawProd = cleanEnv(process.env.MIDTRANS_IS_PRODUCTION).toLowerCase();
+
+  const hasSandboxPrefix =
+    serverKey.startsWith('SB-') || clientKey.startsWith('SB-');
+  const hasProdPrefix =
+    serverKey.startsWith('Mid-') &&
+    clientKey.startsWith('Mid-') &&
+    !hasSandboxPrefix;
+
+  const isEnvExplicit =
+    hasSandboxPrefix || rawProd === 'true' || rawProd === 'false';
+
+  let isProduction: boolean;
+  if (typeof overrideProduction === 'boolean') {
+    isProduction = overrideProduction;
+  } else if (hasSandboxPrefix) {
+    isProduction = false;
+  } else if (rawProd === 'true') {
+    isProduction = true;
+  } else if (rawProd === 'false') {
+    isProduction = false;
+  } else {
+    isProduction = hasProdPrefix;
+  }
 
   return {
     configured: Boolean(serverKey && clientKey),
     serverKey,
     clientKey,
     isProduction,
-    snapBaseUrl,
-    apiBaseUrl,
-    snapJsUrl: `${snapBaseUrl}/snap/snap.js`,
+    isEnvExplicit,
+    ...buildMidtransUrls(isProduction),
   };
 }
 
@@ -393,7 +428,10 @@ async function startServer() {
           String(order.customerName || authUser.email.split('@')[0] || 'Pelanggan'),
           100,
         );
-        const customerAddress = sanitizeText(String(order.address || ''), 200);
+        const customerAddress = sanitizeText(
+          String(order.address || '').replace(/\r?\n+/g, ', '),
+          200,
+        );
         const customerPhone = sanitizeText(String(order.phone || ''), 20);
 
         const appBaseUrl =
@@ -423,27 +461,53 @@ async function startServer() {
         };
 
         const basicAuth = Buffer.from(`${settings.serverKey}:`).toString('base64');
-        const midtransRes = await fetch(`${settings.snapBaseUrl}/snap/v1/transactions`, {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            Authorization: `Basic ${basicAuth}`,
-          },
-          body: JSON.stringify(snapPayload),
-        });
-
-        const midtransData = (await midtransRes.json().catch(() => ({}))) as {
-          token?: string;
-          redirect_url?: string;
-          error_messages?: string[];
+        const requestSnap = async (snapBaseUrl: string) => {
+          const response = await fetch(`${snapBaseUrl}/snap/v1/transactions`, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+              Authorization: `Basic ${basicAuth}`,
+            },
+            body: JSON.stringify(snapPayload),
+          });
+          const data = (await response.json().catch(() => ({}))) as {
+            token?: string;
+            redirect_url?: string;
+            error_messages?: string[];
+          };
+          return { response, data };
         };
 
+        let activeProduction = settings.isProduction;
+        let activeUrls = buildMidtransUrls(activeProduction);
+        let { response: midtransRes, data: midtransData } = await requestSnap(
+          activeUrls.snapBaseUrl,
+        );
+
+        if (midtransRes.status === 401 && !settings.isEnvExplicit) {
+          const altProduction = !activeProduction;
+          const altUrls = buildMidtransUrls(altProduction);
+          const altAttempt = await requestSnap(altUrls.snapBaseUrl);
+          if (altAttempt.response.ok && altAttempt.data.token) {
+            activeProduction = altProduction;
+            activeUrls = altUrls;
+            midtransRes = altAttempt.response;
+            midtransData = altAttempt.data;
+          }
+        }
+
         if (!midtransRes.ok || !midtransData.token) {
-          const reason =
+          const baseReason =
             midtransData.error_messages?.join('; ') ||
             `Midtrans Snap gagal membuat transaksi (HTTP ${midtransRes.status}).`;
-          res.status(502).json({ error: reason });
+          const envHint =
+            midtransRes.status === 401 &&
+            !activeProduction &&
+            !settings.serverKey.startsWith('SB-')
+              ? ' Pastikan kunci Sandbox berawalan SB-Mid- atau setel MIDTRANS_IS_PRODUCTION=true untuk kunci Production.'
+              : '';
+          res.status(502).json({ error: `${baseReason}${envHint}` });
           return;
         }
 
@@ -459,6 +523,8 @@ async function startServer() {
           redirectUrl: safeRedirectUrl,
           midtransOrderId,
           grossAmount,
+          isProduction: activeProduction,
+          snapJsUrl: activeUrls.snapJsUrl,
         });
       } catch (error) {
         const status =
@@ -527,28 +593,43 @@ async function startServer() {
         }
 
         const basicAuth = Buffer.from(`${settings.serverKey}:`).toString('base64');
-        const statusRes = await fetch(
-          `${settings.apiBaseUrl}/v2/${encodeURIComponent(lookupOrderId)}/status`,
-          {
-            method: 'GET',
-            headers: {
-              Accept: 'application/json',
-              Authorization: `Basic ${basicAuth}`,
+        const checkMidtransStatus = async (apiBaseUrl: string) => {
+          const response = await fetch(
+            `${apiBaseUrl}/v2/${encodeURIComponent(lookupOrderId)}/status`,
+            {
+              method: 'GET',
+              headers: {
+                Accept: 'application/json',
+                Authorization: `Basic ${basicAuth}`,
+              },
             },
-          },
+          );
+          const json = (await response.json().catch(() => ({}))) as {
+            status_code?: string;
+            status_message?: string;
+            transaction_id?: string;
+            order_id?: string;
+            payment_type?: string;
+            transaction_status?: string;
+            fraud_status?: string;
+            gross_amount?: string;
+            settlement_time?: string;
+          };
+          return { response, json };
+        };
+
+        let { response: statusRes, json: statusJson } = await checkMidtransStatus(
+          settings.apiBaseUrl,
         );
 
-        const statusJson = (await statusRes.json().catch(() => ({}))) as {
-          status_code?: string;
-          status_message?: string;
-          transaction_id?: string;
-          order_id?: string;
-          payment_type?: string;
-          transaction_status?: string;
-          fraud_status?: string;
-          gross_amount?: string;
-          settlement_time?: string;
-        };
+        if (statusRes.status === 401 && !settings.isEnvExplicit) {
+          const altUrls = buildMidtransUrls(!settings.isProduction);
+          const altAttempt = await checkMidtransStatus(altUrls.apiBaseUrl);
+          if (altAttempt.response.status !== 401) {
+            statusRes = altAttempt.response;
+            statusJson = altAttempt.json;
+          }
+        }
 
         if (!statusRes.ok || statusJson.status_code === '404') {
           const cached = verifiedNotifications.get(lookupOrderId);

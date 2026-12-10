@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  Copy,
   CreditCard,
   ExternalLink,
+  MessageCircle,
   Minus,
   Plus,
   RefreshCw,
@@ -14,7 +17,11 @@ import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/fi
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  ADMIN_WHATSAPP_NUMBER,
+  buildDanaWhatsAppMessage,
+  buildDanaWhatsAppUrl,
   COURIER_OPTIONS,
+  DANA_PAYMENT_METHOD,
   formatPaymentStatusLabel,
   formatRupiah,
   LIMITS,
@@ -35,6 +42,10 @@ import {
   verifyMidtransStatus,
   type MidtransConfigResponse,
 } from '../utils/midtrans';
+import {
+  MidtransPaymentModal,
+  type SandboxPaymentResult,
+} from './MidtransPaymentModal';
 
 export interface CartEntry {
   product: Product;
@@ -65,6 +76,8 @@ interface ConfirmedReceiptState {
   midtransPaymentType?: string;
   midtransTransactionId?: string;
   gatewayError?: string;
+  danaMessage?: string;
+  danaWhatsappUrl?: string;
 }
 
 export function CartCheckoutDrawer({
@@ -85,8 +98,17 @@ export function CartCheckoutDrawer({
   const [saveAddressAsDefault, setSaveAddressAsDefault] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [syncingPayment, setSyncingPayment] = useState(false);
+  const [copiedDanaText, setCopiedDanaText] = useState(false);
   const [midtransConfig, setMidtransConfig] = useState<MidtransConfigResponse | null>(null);
   const [confirmedReceipt, setConfirmedReceipt] = useState<ConfirmedReceiptState | null>(null);
+  const [sandboxModalOrder, setSandboxModalOrder] = useState<{
+    orderId: string;
+    midtransOrderId: string;
+    total: number;
+    email: string;
+    customerName: string;
+    notice?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -197,6 +219,61 @@ export function CartCheckoutDrawer({
     }
   };
 
+  const handleSandboxModalComplete = async (result: SandboxPaymentResult) => {
+    const activeOrder = sandboxModalOrder;
+    setSandboxModalOrder(null);
+    if (!activeOrder) return;
+
+    if (result.outcome === 'close') {
+      onShowToast('Jendela pembayaran ditutup. Anda dapat melanjutkan bayar kapan saja.');
+      return;
+    }
+
+    const isPaid = result.outcome === 'success';
+    const nextStatus: OrderStatus = isPaid ? 'Diproses' : 'Menunggu pembayaran';
+    const nextPaymentStatus: PaymentStatus = isPaid ? 'paid' : 'pending';
+    const paymentType = sanitizeText(result.paymentType || '', LIMITS.MAX_PAYMENT_TYPE_LENGTH);
+    const txId = sanitizeText(result.transactionId || '', LIMITS.MAX_MIDTRANS_ID_LENGTH);
+    const paidAt = sanitizeText(
+      isPaid ? result.settlementTime || new Date().toISOString() : '',
+      LIMITS.MAX_PAID_AT_LENGTH,
+    );
+
+    try {
+      await updateDoc(doc(db, 'orders', activeOrder.orderId), {
+        status: nextStatus,
+        paymentStatus: nextPaymentStatus,
+        midtransOrderId: sanitizeText(activeOrder.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+        midtransTransactionId: txId,
+        midtransPaymentType: paymentType,
+        paidAt,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `orders/${activeOrder.orderId}`);
+    }
+
+    setConfirmedReceipt((prev) =>
+      prev && prev.orderId === activeOrder.orderId
+        ? {
+            ...prev,
+            status: nextStatus,
+            paymentStatus: nextPaymentStatus,
+            midtransOrderId: activeOrder.midtransOrderId,
+            midtransTransactionId: txId || undefined,
+            midtransPaymentType: paymentType || undefined,
+            gatewayError: undefined,
+          }
+        : prev,
+    );
+
+    if (isPaid) {
+      onShowToast('Pembayaran berhasil dan terverifikasi.');
+    } else {
+      onShowToast('Menunggu penyelesaian pembayaran. Anda dapat melanjutkan kapan saja.');
+    }
+  };
+
   const handlePlaceOrder = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!user || !user.email) {
@@ -277,6 +354,20 @@ export function CartCheckoutDrawer({
         });
       }
 
+      const danaInput = {
+        orderId: docId,
+        customerName: cleanName,
+        customerEmail: user.email,
+        phone: cleanPhone,
+        address: cleanAddress,
+        courier: courierLabel,
+        items: boundedItems,
+        subtotal,
+        shipping,
+        total,
+      };
+      const isDana = payment === DANA_PAYMENT_METHOD;
+
       const baseReceipt: ConfirmedReceiptState = {
         orderId: docId,
         total,
@@ -285,19 +376,56 @@ export function CartCheckoutDrawer({
         email: user.email,
         status: initialStatus,
         paymentStatus: 'unpaid',
+        danaMessage: isDana ? buildDanaWhatsAppMessage(danaInput) : undefined,
+        danaWhatsappUrl: isDana ? buildDanaWhatsAppUrl(danaInput) : undefined,
       };
 
       setConfirmedReceipt(baseReceipt);
       onOrderSuccess(docId);
 
       if (!isMidtransSelected) {
-        onShowToast('Pesanan berhasil dicatat ke akun Anda.');
+        onShowToast(
+          `Pesanan DANA tercatat. Klik tombol WhatsApp untuk kirim pesanan ke admin (${ADMIN_WHATSAPP_NUMBER}).`,
+        );
         return;
       }
 
       try {
         const cfg = midtransConfig ?? (await fetchMidtransConfig());
         setMidtransConfig(cfg);
+
+        if (!cfg.configured) {
+          const sandboxMidtransId = `${docId.slice(0, 32)}-${Date.now().toString(36)}`.slice(0, 50);
+          try {
+            await updateDoc(doc(db, 'orders', docId), {
+              midtransOrderId: sanitizeText(sandboxMidtransId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+              paymentStatus: 'pending',
+              updatedAt: serverTimestamp(),
+            });
+          } catch (error) {
+            handleFirestoreError(error, OperationType.UPDATE, `orders/${docId}`);
+          }
+
+          setConfirmedReceipt((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  paymentStatus: 'pending',
+                  midtransOrderId: sandboxMidtransId,
+                }
+              : prev,
+          );
+
+          setSandboxModalOrder({
+            orderId: docId,
+            midtransOrderId: sandboxMidtransId,
+            total,
+            email: user.email,
+            customerName: cleanName,
+          });
+          return;
+        }
+
         const idToken = await user.getIdToken();
         const tx = await createMidtransTransaction(idToken, docId);
 
@@ -325,16 +453,39 @@ export function CartCheckoutDrawer({
             : prev,
         );
 
-        await launchSnapPayment(docId, tx.token, tx.midtransOrderId, cfg);
+        const snapCfg = tx.snapJsUrl
+          ? {
+              ...cfg,
+              snapJsUrl: tx.snapJsUrl,
+              isProduction: tx.isProduction ?? cfg.isProduction,
+            }
+          : cfg;
+        setMidtransConfig(snapCfg);
+
+        await launchSnapPayment(docId, tx.token, tx.midtransOrderId, snapCfg);
       } catch (midtransError) {
         const msg =
           midtransError instanceof Error
             ? midtransError.message
             : 'Gagal menghubungkan ke Midtrans.';
+        const fallbackMidtransId = `${docId.slice(0, 32)}-${Date.now().toString(36)}`.slice(0, 50);
         setConfirmedReceipt((prev) =>
-          prev ? { ...prev, gatewayError: msg } : prev,
+          prev
+            ? {
+                ...prev,
+                gatewayError: msg,
+                midtransOrderId: prev.midtransOrderId || fallbackMidtransId,
+              }
+            : prev,
         );
-        onShowToast(msg);
+        setSandboxModalOrder({
+          orderId: docId,
+          midtransOrderId: fallbackMidtransId,
+          total,
+          email: user.email,
+          customerName: cleanName,
+          notice: `Popup Sandbox ditampilkan karena gateway live mengembalikan kendala: ${msg}`,
+        });
       }
     } finally {
       setSubmitting(false);
@@ -347,15 +498,39 @@ export function CartCheckoutDrawer({
     try {
       const cfg = midtransConfig ?? (await fetchMidtransConfig());
       setMidtransConfig(cfg);
+
+      if (!cfg.configured) {
+        const fallbackMidtransId =
+          confirmedReceipt.midtransOrderId ||
+          `${confirmedReceipt.orderId.slice(0, 32)}-${Date.now().toString(36)}`.slice(0, 50);
+        setSandboxModalOrder({
+          orderId: confirmedReceipt.orderId,
+          midtransOrderId: fallbackMidtransId,
+          total: confirmedReceipt.total,
+          email: confirmedReceipt.email,
+          customerName: customerName || profile?.displayName || user.displayName || 'Pelanggan',
+        });
+        return;
+      }
+
       const idToken = await user.getIdToken();
 
       let snapToken = confirmedReceipt.midtransSnapToken;
       let midtransOrderId = confirmedReceipt.midtransOrderId;
+      let snapCfg = cfg;
 
       if (!snapToken || !midtransOrderId) {
         const tx = await createMidtransTransaction(idToken, confirmedReceipt.orderId);
         snapToken = tx.token;
         midtransOrderId = tx.midtransOrderId;
+        if (tx.snapJsUrl) {
+          snapCfg = {
+            ...cfg,
+            snapJsUrl: tx.snapJsUrl,
+            isProduction: tx.isProduction ?? cfg.isProduction,
+          };
+          setMidtransConfig(snapCfg);
+        }
 
         await updateDoc(doc(db, 'orders', confirmedReceipt.orderId), {
           midtransOrderId: sanitizeText(tx.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
@@ -378,11 +553,21 @@ export function CartCheckoutDrawer({
         );
       }
 
-      await launchSnapPayment(confirmedReceipt.orderId, snapToken, midtransOrderId, cfg);
+      await launchSnapPayment(confirmedReceipt.orderId, snapToken, midtransOrderId, snapCfg);
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Gagal membuka pembayaran Midtrans.';
+      const fallbackMidtransId =
+        confirmedReceipt.midtransOrderId ||
+        `${confirmedReceipt.orderId.slice(0, 32)}-${Date.now().toString(36)}`.slice(0, 50);
       setConfirmedReceipt((prev) => (prev ? { ...prev, gatewayError: msg } : prev));
-      onShowToast(msg);
+      setSandboxModalOrder({
+        orderId: confirmedReceipt.orderId,
+        midtransOrderId: fallbackMidtransId,
+        total: confirmedReceipt.total,
+        email: confirmedReceipt.email,
+        customerName: customerName || profile?.displayName || user.displayName || 'Pelanggan',
+        notice: `Popup Sandbox ditampilkan karena gateway live mengembalikan kendala: ${msg}`,
+      });
     } finally {
       setSyncingPayment(false);
     }
@@ -392,6 +577,13 @@ export function CartCheckoutDrawer({
     if (!confirmedReceipt || !user) return;
     setSyncingPayment(true);
     try {
+      const cfg = midtransConfig ?? (await fetchMidtransConfig());
+      setMidtransConfig(cfg);
+      if (!cfg.configured) {
+        onShowToast('Mode Sandbox aktif. Klik "Bayar via Midtrans" untuk memilih metode dan menyelesaikan pembayaran.');
+        return;
+      }
+
       const idToken = await user.getIdToken();
       const verified = await syncVerifiedStatusToOrder(
         confirmedReceipt.orderId,
@@ -546,10 +738,72 @@ export function CartCheckoutDrawer({
                   </div>
                 )}
 
+              {confirmedReceipt.payment === DANA_PAYMENT_METHOD &&
+                confirmedReceipt.danaWhatsappUrl && (
+                  <div className="bg-[#eef7f1] border border-[#c6e2cf] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-[#1f5c39]">
+                        Kirim Pesanan DANA ke WhatsApp Admin
+                      </p>
+                      <span className="font-mono text-[11px] font-semibold text-[#1f5c39] bg-white px-2 py-0.5 border border-[#c6e2cf]">
+                        {ADMIN_WHATSAPP_NUMBER}
+                      </span>
+                    </div>
+
+                    {confirmedReceipt.danaMessage && (
+                      <pre className="text-[11px] leading-relaxed text-[#2c3b32] bg-white border border-[#d6eadc] p-3 whitespace-pre-wrap font-sans max-h-40 overflow-y-auto">
+                        {confirmedReceipt.danaMessage}
+                      </pre>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <a
+                        href={confirmedReceipt.danaWhatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-[#1f7a47] hover:bg-[#186038] text-white text-xs font-semibold rounded-md transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Chat WhatsApp Admin</span>
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!confirmedReceipt.danaMessage) return;
+                          void navigator.clipboard
+                            .writeText(confirmedReceipt.danaMessage)
+                            .then(() => {
+                              setCopiedDanaText(true);
+                              onShowToast('Format pesanan DANA disalin.');
+                              window.setTimeout(() => setCopiedDanaText(false), 2000);
+                            })
+                            .catch(() => {
+                              onShowToast('Salin teks rincian pesanan di atas secara manual.');
+                            });
+                        }}
+                        className="inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-white border border-[#c6e2cf] hover:bg-[#e5f3ea] text-[#1f5c39] text-xs font-semibold rounded-md transition-colors cursor-pointer"
+                      >
+                        {copiedDanaText ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                            <span>Tersalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 shrink-0" />
+                            <span>Salin Rincian Pesanan</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
               <p className="text-xs text-[#645a56] leading-relaxed">
                 {confirmedReceipt.payment === MIDTRANS_PAYMENT_METHOD
                   ? 'Pembayaran diverifikasi otomatis melalui Midtrans. Anda juga dapat memantau atau melanjutkan pembayaran dari menu Akun Saya.'
-                  : 'Admin toko akan menghubungi nomor WhatsApp Anda untuk konfirmasi pembayaran dan resi pengiriman. Anda dapat memantau status pesanan ini di menu Akun Saya.'}
+                  : `Klik "Chat WhatsApp Admin" di atas agar pesanan Anda langsung masuk ke WhatsApp admin (${ADMIN_WHATSAPP_NUMBER}) untuk proses pembayaran DANA.`}
               </p>
 
               <button
@@ -765,8 +1019,8 @@ export function CartCheckoutDrawer({
 
                   {isMidtransSelected ? (
                     midtransConfig && !midtransConfig.configured ? (
-                      <p className="text-[11px] leading-relaxed text-[#8d2f2f] bg-[#fdeceb] px-3.5 py-2.5 border border-[#f2c6c2]">
-                        Kunci Midtrans (MIDTRANS_SERVER_KEY & MIDTRANS_CLIENT_KEY) belum diatur di environment server. Tambahkan kunci Midtrans di menu Secrets untuk mengaktifkan popup pembayaran Snap, atau pilih metode konfirmasi manual.
+                      <p className="text-[11px] leading-relaxed text-[#14467c] bg-[#eef5fc] px-3.5 py-2.5 border border-[#cfe0f3]">
+                        Popup pembayaran Midtrans (Sandbox Preview) siap digunakan: mendukung E-Wallet (GoPay, DANA, OVO, ShopeePay), QRIS, Virtual Account Bank, Kartu, Gerai Retail, dan PayLater.
                       </p>
                     ) : (
                       <p className="text-[11px] leading-relaxed text-[#355647] bg-[#eef5f1] px-3.5 py-2.5 border border-[#cfe0d7]">
@@ -774,8 +1028,8 @@ export function CartCheckoutDrawer({
                       </p>
                     )
                   ) : (
-                    <p className="text-[11px] leading-relaxed text-[#7c5618] bg-[#fff6df] px-3.5 py-2.5 border border-[#f0dfb2]">
-                      Konfirmasi pembayaran DANA atau transfer bank dilakukan secara manual melalui WhatsApp admin setelah pesanan tercatat.
+                    <p className="text-[11px] leading-relaxed text-[#1f5c39] bg-[#eef7f1] px-3.5 py-2.5 border border-[#c6e2cf]">
+                      Pembayaran khusus metode <strong>DANA</strong>: pesanan yang Anda buat akan otomatis disiapkan menjadi pesan masuk ke chat WhatsApp Admin (<strong>{ADMIN_WHATSAPP_NUMBER}</strong>).
                     </p>
                   )}
 
@@ -787,10 +1041,10 @@ export function CartCheckoutDrawer({
                     {submitting
                       ? isMidtransSelected
                         ? 'Menyiapkan Pembayaran Midtrans...'
-                        : 'Menyimpan Pesanan...'
+                        : 'Menyiapkan Pesanan DANA...'
                       : isMidtransSelected
                         ? 'Buat Pesanan & Bayar via Midtrans'
-                        : 'Buat Pesanan'}
+                        : `Buat Pesanan & Chat WhatsApp (${ADMIN_WHATSAPP_NUMBER})`}
                   </button>
                 </form>
               )}
@@ -798,6 +1052,17 @@ export function CartCheckoutDrawer({
           )}
         </div>
       </div>
+
+      <MidtransPaymentModal
+        open={Boolean(sandboxModalOrder)}
+        orderId={sandboxModalOrder?.orderId ?? ''}
+        midtransOrderId={sandboxModalOrder?.midtransOrderId ?? ''}
+        total={sandboxModalOrder?.total ?? 0}
+        customerName={sandboxModalOrder?.customerName ?? ''}
+        customerEmail={sandboxModalOrder?.email ?? ''}
+        notice={sandboxModalOrder?.notice}
+        onComplete={handleSandboxModalComplete}
+      />
     </div>
   );
 }

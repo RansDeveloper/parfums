@@ -133,7 +133,7 @@ service cloud.firestore {
         && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 30
         && data.address is string && data.address.size() >= 5 && data.address.size() <= 500
         && data.courier is string && data.courier.size() >= 2 && data.courier.size() <= 80
-        && data.payment is string && data.payment in ['Midtrans (QRIS, VA, E-Wallet, Kartu)', 'DANA', 'Transfer bank (konfirmasi manual)']
+        && data.payment is string && data.payment in ['Midtrans (QRIS, VA, E-Wallet, Kartu)', 'DANA']
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
         && isValidOrderItem(data.items[0])
         && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000000
