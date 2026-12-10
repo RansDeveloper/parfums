@@ -1,5 +1,4 @@
-export const ADMIN_EMAIL = 'rendibanjar4@gmail.com';
-export const ADMIN_EMAILS = ['rendibanjar4@gmail.com', 'rendibanjar3@gmail.com'] as const;
+export const ADMIN_EMAIL = 'rendibanjar3@gmail.com';
 
 export const LIMITS = {
   MAX_NAME_LENGTH: 120,
@@ -122,9 +121,25 @@ export interface Order {
   updatedAt?: unknown;
 }
 
+export interface ProductReview {
+  id: string;
+  productId: string;
+  authorUid: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface FavoriteItem {
+  userId: string;
+  productId: string;
+  createdAt?: unknown;
+}
+
 export function isAdminEmail(email?: string | null): boolean {
-  const normalized = (email ?? '').trim().toLowerCase();
-  return ADMIN_EMAILS.some((admin) => admin === normalized);
+  return (email ?? '').trim().toLowerCase() === ADMIN_EMAIL;
 }
 
 export function formatRupiah(amount: number): string {

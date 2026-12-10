@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Search, X } from 'lucide-react';
 import {
   collection,
+  deleteDoc,
   doc,
   limit,
   onSnapshot,
   query,
   serverTimestamp,
+  setDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { AccountDrawer } from './components/AccountDrawer';
@@ -15,12 +18,13 @@ import { CartCheckoutDrawer, type CartEntry } from './components/CartCheckoutDra
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navbar';
 import { ProductCard } from './components/ProductCard';
+import { ProductDetailModal } from './components/ProductDetailModal';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { HERO_IMAGE_PATH, STARTER_PRODUCTS } from './data/starterProducts';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { LIMITS, sanitizeText, type Product, type SortOption } from './types';
 
-const CATEGORY_FILTERS = ['Semua', 'Floral', 'Woody', 'Fresh', 'Oriental'] as const;
+const CATEGORY_FILTERS = ['Semua', 'Floral', 'Woody', 'Fresh', 'Oriental', 'Favorit'] as const;
 
 function Storefront() {
   const { user, profile, authReady, isAdmin, authLoading, authError, loginWithGoogle, clearAuthError } =
@@ -34,6 +38,9 @@ function Storefront() {
   const [cart, setCart] = useState<Record<string, number>>({});
   const [cartOpen, setCartOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [showPromoBanner, setShowPromoBanner] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -102,6 +109,31 @@ function Storefront() {
     return unsubscribe;
   }, [isAdmin]);
 
+  useEffect(() => {
+    if (!authReady || !user) {
+      setFavoriteIds(new Set());
+      return;
+    }
+
+    const favoritesPath = `users/${user.uid}/favorites`;
+    const q = query(
+      collection(db, 'users', user.uid, 'favorites'),
+      where('userId', '==', user.uid),
+      limit(50),
+    );
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        setFavoriteIds(new Set(snapshot.docs.map((d) => d.id)));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, favoritesPath);
+      },
+    );
+
+    return unsubscribe;
+  }, [authReady, user]);
+
   const catalogProducts: Product[] = useMemo(() => {
     if (firestoreProducts.length > 0) return firestoreProducts;
     if (!productsLoaded) return STARTER_PRODUCTS;
@@ -115,8 +147,11 @@ function Storefront() {
         !q ||
         `${p.name} ${p.category} ${p.desc}`.toLowerCase().includes(q);
       const matchesCategory =
-        categoryFilter === 'Semua' ||
-        p.category.toLowerCase().includes(categoryFilter.toLowerCase());
+        categoryFilter === 'Semua'
+          ? true
+          : categoryFilter === 'Favorit'
+            ? favoriteIds.has(p.id)
+            : p.category.toLowerCase().includes(categoryFilter.toLowerCase());
       return matchesSearch && matchesCategory;
     });
 
@@ -133,7 +168,7 @@ function Storefront() {
       return [...list].sort((a, b) => b.price - a.price);
     }
     return list;
-  }, [catalogProducts, searchQuery, categoryFilter, sortOption]);
+  }, [catalogProducts, searchQuery, categoryFilter, sortOption, favoriteIds]);
 
   const cartEntries: CartEntry[] = useMemo(() => {
     return catalogProducts
@@ -146,12 +181,62 @@ function Storefront() {
     [cart],
   );
 
-  const handleAddToCart = (product: Product) => {
+  const handleAddToCart = (product: Product, quantity = 1) => {
+    const safeQty = Math.max(1, Math.min(99, Math.floor(quantity)));
     setCart((prev) => ({
       ...prev,
-      [product.id]: (prev[product.id] ?? 0) + 1,
+      [product.id]: Math.min(99, (prev[product.id] ?? 0) + safeQty),
     }));
-    showToast(`${product.name} ditambahkan ke keranjang belanja.`);
+    showToast(`${product.name} (${safeQty}) ditambahkan ke keranjang belanja.`);
+  };
+
+  const handleOrderNow = (product: Product, quantity = 1) => {
+    const safeQty = Math.max(1, Math.min(99, Math.floor(quantity)));
+    setCart((prev) => ({
+      ...prev,
+      [product.id]: Math.min(99, (prev[product.id] ?? 0) + safeQty),
+    }));
+    setSelectedProduct(null);
+    setCartOpen(true);
+  };
+
+  const handleToggleFavorite = async (product: Product) => {
+    if (!user) {
+      showToast('Masuk dengan Google terlebih dahulu untuk menyimpan favorit.');
+      await loginWithGoogle();
+      return;
+    }
+    if (!user.emailVerified) {
+      showToast('Email akun Firebase Anda belum terverifikasi.');
+      return;
+    }
+
+    const favPath = `users/${user.uid}/favorites/${product.id}`;
+    const favRef = doc(db, 'users', user.uid, 'favorites', product.id);
+    const alreadyFavorited = favoriteIds.has(product.id);
+
+    setFavoriteBusy(true);
+    try {
+      if (alreadyFavorited) {
+        await deleteDoc(favRef);
+        showToast(`${product.name} dihapus dari favorit.`);
+      } else {
+        await setDoc(favRef, {
+          userId: user.uid,
+          productId: product.id,
+          createdAt: serverTimestamp(),
+        });
+        showToast(`${product.name} ditambahkan ke favorit.`);
+      }
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        alreadyFavorited ? OperationType.DELETE : OperationType.WRITE,
+        favPath,
+      );
+    } finally {
+      setFavoriteBusy(false);
+    }
   };
 
   const handleUpdateQty = (productId: string, delta: number) => {
@@ -330,7 +415,9 @@ function Storefront() {
                       : 'bg-[#fffdfa] text-[#5e5552] border border-[#eee6dc] hover:text-[#211b1b]'
                   }`}
                 >
-                  {cat}
+                  {cat === 'Favorit' && favoriteIds.size > 0
+                    ? `Favorit (${favoriteIds.size})`
+                    : cat}
                 </button>
               ))}
             </div>
@@ -364,9 +451,15 @@ function Storefront() {
 
           {filteredProducts.length === 0 ? (
             <div className="bg-[#fffdfa] border border-[#eee6dc] p-10 text-center space-y-2">
-              <p className="font-serif text-2xl text-[#211b1b]">Produk tidak ditemukan</p>
+              <p className="font-serif text-2xl text-[#211b1b]">
+                {categoryFilter === 'Favorit'
+                  ? 'Belum ada parfum favorit'
+                  : 'Produk tidak ditemukan'}
+              </p>
               <p className="text-xs text-[#746962]">
-                Coba ubah kata kunci pencarian atau pilih kategori aroma lain.
+                {categoryFilter === 'Favorit'
+                  ? 'Klik gambar atau nama parfum lalu pilih Favorit untuk menyimpannya di sini.'
+                  : 'Coba ubah kata kunci pencarian atau pilih kategori aroma lain.'}
               </p>
             </div>
           ) : (
@@ -375,7 +468,8 @@ function Storefront() {
                 <ProductCard
                   key={product.id}
                   product={product}
-                  onAddToCart={handleAddToCart}
+                  isFavorite={favoriteIds.has(product.id)}
+                  onSelectProduct={setSelectedProduct}
                 />
               ))}
             </div>
@@ -395,6 +489,17 @@ function Storefront() {
           </p>
         </div>
       </footer>
+
+      <ProductDetailModal
+        product={selectedProduct}
+        isFavorite={selectedProduct ? favoriteIds.has(selectedProduct.id) : false}
+        favoriteBusy={favoriteBusy}
+        onClose={() => setSelectedProduct(null)}
+        onAddToCart={handleAddToCart}
+        onOrderNow={handleOrderNow}
+        onToggleFavorite={handleToggleFavorite}
+        onShowToast={showToast}
+      />
 
       <CartCheckoutDrawer
         open={cartOpen}

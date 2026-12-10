@@ -28,7 +28,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedUser() && (
-        (request.auth.token.email is string && request.auth.token.email.lower() in ['rendibanjar4@gmail.com', 'rendibanjar3@gmail.com']) ||
+        (request.auth.token.email is string && request.auth.token.email.lower() == 'rendibanjar3@gmail.com') ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -70,6 +70,26 @@ service cloud.firestore {
         && data.tag is string && data.tag.size() <= 40
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidProductReview(data) {
+      return data.keys().hasAll(['productId', 'authorUid', 'authorName', 'rating', 'comment', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['productId', 'authorUid', 'authorName', 'rating', 'comment', 'createdAt', 'updatedAt'])
+        && data.productId is string && isValidId(data.productId)
+        && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 3 && data.comment.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFavoriteItem(data) {
+      return data.keys().hasAll(['userId', 'productId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'productId', 'createdAt'])
+        && data.userId is string && data.userId == request.auth.uid && isValidId(data.userId)
+        && data.productId is string && isValidId(data.productId)
+        && data.createdAt is timestamp;
     }
 
     function isValidOrderItem(item) {
@@ -172,6 +192,24 @@ service cloud.firestore {
           (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'defaultAddress', 'updatedAt']))
         );
       allow delete: if isAdmin() && isValidId(userId);
+
+      match /favorites/{productId} {
+        allow get: if isValidId(userId) && isValidId(productId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (existing().userId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(productId)
+          && isValidFavoriteItem(incoming())
+          && incoming().userId == userId
+          && incoming().productId == productId
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(productId);
+      }
     }
 
     match /products/{productId} {
@@ -192,6 +230,32 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'sold', 'rating', 'reviews', 'desc', 'image', 'tag', 'updatedAt'])
         );
       allow delete: if isAdmin() && isValidId(productId);
+
+      match /reviews/{reviewId} {
+        allow get: if isValidId(productId) && isValidId(reviewId);
+        allow list: if isValidId(productId);
+        allow create: if isVerifiedUser()
+          && isValidId(productId)
+          && isValidId(reviewId)
+          && isValidProductReview(incoming())
+          && incoming().productId == productId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(productId)
+          && isValidId(reviewId)
+          && isValidProductReview(incoming())
+          && existing().authorUid == request.auth.uid
+          && incoming().productId == existing().productId
+          && incoming().authorUid == existing().authorUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'rating', 'comment', 'updatedAt']);
+        allow delete: if isVerifiedUser()
+          && isValidId(productId)
+          && isValidId(reviewId)
+          && (existing().authorUid == request.auth.uid || isAdmin());
+      }
     }
 
     match /orders/{orderId} {

@@ -119,6 +119,78 @@
       },
       "required": ["name", "category", "price", "sold", "rating", "reviews", "desc", "image", "tag", "createdAt", "updatedAt"]
     },
+    "ProductReview": {
+      "title": "ProductReview",
+      "description": "Customer rating and review for a fragrance product.",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "description": "Target product ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the reviewer",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Reviewer display name",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Star rating between 1 and 5"
+        },
+        "comment": {
+          "type": "string",
+          "description": "Review text",
+          "minLength": 3,
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["productId", "authorUid", "authorName", "rating", "comment", "createdAt", "updatedAt"]
+    },
+    "FavoriteItem": {
+      "title": "FavoriteItem",
+      "description": "Saved favorite fragrance product owned by a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "description": "Favorited product ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "productId", "createdAt"]
+    },
     "Order": {
       "title": "Order",
       "description": "Customer fragrance order placed by an authenticated user with optional Midtrans Snap payment metadata.",
@@ -225,7 +297,7 @@
         },
         "midtransPaymentType": {
           "type": "string",
-          "description": "Midtrans payment channel used by customer (e.g., qris, bank_transfer, gopay)",
+          "description": "Midtrans payment channel used by customer",
           "maxLength": 64
         },
         "midtransSnapToken": {
@@ -292,9 +364,17 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user profiles synced from Firebase Auth."
     },
+    "/users/{userId}/favorites/{productId}": {
+      "schema": { "$ref": "#/entities/FavoriteItem" },
+      "description": "User favorite fragrance items."
+    },
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
       "description": "Public fragrance catalog managed by admin."
+    },
+    "/products/{productId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ProductReview" },
+      "description": "Public customer reviews for a fragrance product."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
