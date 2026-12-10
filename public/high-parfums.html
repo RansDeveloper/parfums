@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>High Parfums — Fragrance Store</title>
+<style>
+:root{--ink:#211b1b;--muted:#827878;--cream:#faf7f2;--paper:#fffdfa;--line:#eee6dc;--wine:#713b45;--gold:#b58a55;--soft:#f3ebe3;--green:#426b58}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--cream);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select,textarea{font:inherit}button{cursor:pointer;border:0}
+.topbar{background:#211b1b;color:#f7eee5;text-align:center;padding:9px 15px;font-size:11px;letter-spacing:2px;text-transform:uppercase}
+header{position:sticky;top:0;z-index:10;background:#fffdfaee;backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.nav{max-width:1200px;margin:auto;padding:17px 24px;display:flex;align-items:center;gap:16px}
+.brand{font-family:Georgia,serif;font-size:25px;letter-spacing:2px;font-weight:700;white-space:nowrap}.brand span{color:var(--gold)}
+.navlinks{display:flex;gap:22px;margin-left:15px}.navlinks a{font-size:13px;color:#5e5552;text-decoration:none;white-space:nowrap}.navlinks a:hover{color:var(--wine)}
+.search{margin-left:auto;display:flex;align-items:center;background:#f4f0eb;border-radius:30px;padding:0 14px;min-width:190px}.search input{width:100%;border:0;outline:0;background:transparent;padding:11px 4px;font-size:12px}
+.btn{border-radius:30px;padding:11px 18px;font-size:12px;font-weight:700;letter-spacing:.3px;transition:.2s;white-space:nowrap;display:inline-flex;align-items:center;gap:8px}.btn-dark{background:var(--ink);color:white}.btn-dark:hover{background:var(--wine)}.btn-light{background:var(--soft);color:var(--wine)}.btn-outline{border:1px solid var(--line);background:transparent;color:var(--ink)}.btn:disabled{opacity:.55;cursor:not-allowed}
+.avatar{width:22px;height:22px;border-radius:50%;object-fit:cover}
+.account{font-size:11px;color:var(--muted);max-width:1200px;margin:0 auto;padding:10px 24px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.hero{max-width:1200px;margin:10px auto 0;padding:0 24px}.hero-inner{min-height:430px;border-radius:7px;overflow:hidden;position:relative;display:flex;align-items:center;background:linear-gradient(90deg,#21191b 0%,#332326 48%,#5d4140 100%);color:#fff}
+.hero-copy{position:relative;z-index:2;padding:65px 7%;max-width:610px}.eyebrow{font-size:10px;letter-spacing:3px;text-transform:uppercase;color:#d9b98f;font-weight:700}.hero h1{font:normal clamp(40px,6vw,70px)/1.04 Georgia,serif;margin:18px 0}.hero p{color:#e1d5d0;line-height:1.8;font-size:14px;max-width:410px}.hero .btn{margin-top:18px;background:#d4b184;color:#241d1b;padding:15px 24px;text-decoration:none}
+.hero-art{position:absolute;right:5%;top:0;height:100%;width:48%;display:flex;align-items:center;justify-content:center}.hero-art:before{content:"";position:absolute;width:360px;height:360px;border:1px solid #c9a77a55;border-radius:50%;box-shadow:0 0 0 35px #c9a77a0b,0 0 0 70px #c9a77a08}.hero-art img{position:relative;z-index:1;width:min(75%,390px);height:390px;object-fit:cover;border-radius:48% 48% 8px 8px;filter:saturate(.72);box-shadow:0 25px 60px #100b0b88}
+main{max-width:1200px;margin:auto;padding:0 24px 65px}.benefits{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);margin:25px 0 60px;border:1px solid var(--line)}.benefit{background:var(--paper);padding:20px;text-align:center}.benefit b{display:block;font:18px Georgia,serif;margin-bottom:5px}.benefit span{font-size:11px;color:var(--muted)}
+.section-head{display:flex;align-items:end;justify-content:space-between;gap:15px;margin:0 0 23px}.section-head h2{font:normal 34px Georgia,serif;margin:8px 0 0}.section-head p{font-size:12px;color:var(--muted);margin:0}
+.toolbar{display:flex;gap:10px;align-items:center;margin-bottom:20px;flex-wrap:wrap}.filter{border:1px solid var(--line);background:var(--paper);border-radius:30px;padding:9px 15px;font-size:11px;color:#645a56}
+.products{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:19px}.product{background:var(--paper);border:1px solid var(--line);position:relative;transition:.25s;display:flex;flex-direction:column}.product:hover{transform:translateY(-4px);box-shadow:0 18px 35px #3d29200e}.product-image{height:245px;background:#eee7df;position:relative;overflow:hidden}.product-image img{width:100%;height:100%;object-fit:cover;transition:.5s}.product:hover .product-image img{transform:scale(1.05)}.pill{position:absolute;top:13px;left:13px;background:#fffdfaeb;padding:7px 10px;font-size:9px;letter-spacing:1px;text-transform:uppercase}.product-info{padding:16px;flex:1;display:flex;flex-direction:column}.category{font-size:9px;color:var(--gold);letter-spacing:1.7px;text-transform:uppercase;font-weight:700}.product h3{font:normal 19px Georgia,serif;margin:8px 0 5px}.desc{font-size:11px;color:var(--muted);min-height:30px;line-height:1.5;flex:1}.price-row{display:flex;align-items:center;justify-content:space-between;margin:13px 0 6px}.price{font-size:16px;font-weight:800}.rating{font-size:11px;color:#a77b3f}.sales-meta{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:4px 0 12px}.sales-meta .rating{font-size:12px;font-weight:800}.sold{font-size:10px;color:var(--muted);margin:0}.product-actions{display:flex;gap:7px}.product-actions .btn{flex:1;justify-content:center;padding:10px 8px;font-size:11px}
+.account-card,.checkout,.admin{background:var(--paper);border:1px solid var(--line);padding:25px;margin-top:34px;display:none}.account-card.show,.checkout.show,.admin.visible{display:block}
+.account-grid{display:grid;grid-template-columns:1fr 1.2fr;gap:24px;margin-top:16px}
+.profile-box{background:#f7f2ec;padding:18px;border:1px solid #e6dbce}
+.profile-head{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+.profile-head img{width:54px;height:54px;border-radius:50%;object-fit:cover;border:1px solid #dfd4c8}
+.profile-meta{font-size:11px;color:var(--muted);line-height:1.7;word-break:break-all}
+.order-item{border:1px solid var(--line);padding:14px;margin-bottom:10px;background:#fffdfa;font-size:12px}
+.order-head{display:flex;justify-content:space-between;gap:10px;font-weight:700;margin-bottom:6px}
+.status-tag{color:var(--wine)}
+.admin{background:#f0e9e1;border-color:#e6dbce}.admin-top{display:flex;justify-content:space-between;align-items:center;gap:15px}.admin h2,.checkout h2,.account-card h2{font:normal 28px Georgia,serif;margin:0 0 10px}.admin p{font-size:12px;color:#746962;line-height:1.6}.admin-panel{display:none;margin-top:20px;background:var(--paper);padding:20px}.admin-panel.show{display:block}.admin-grid,.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{display:flex;flex-direction:column;gap:6px}.field.full,.fields .full{grid-column:1/-1}.field label{font-size:11px;font-weight:700;color:#665b55}.field input,.field textarea,.field select{border:1px solid var(--line);background:white;padding:11px;border-radius:5px;outline-color:var(--gold);font-size:12px}.admin-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.manage-list{margin-top:20px;border-top:1px solid var(--line)}.manage-row{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);font-size:12px}.manage-row small{display:block;color:var(--muted);margin-top:3px}.mini{padding:7px 11px;border-radius:20px;background:var(--soft);font-size:10px;color:var(--wine);font-weight:700}.mini.danger{background:#f8e9e7;color:#a33}
+.checkout-grid{display:grid;grid-template-columns:1.2fr .8fr;gap:25px}.summary{background:#f7f2ec;padding:17px}.sumrow{display:flex;justify-content:space-between;gap:10px;font-size:12px;margin:10px 0}.sumtotal{border-top:1px solid #dfd4c8;padding-top:13px;font-size:17px;font-weight:800}.notice{font-size:10px;line-height:1.6;color:#8a5b00;background:#fff5dc;padding:11px;margin:13px 0}
+footer{background:#211b1b;color:#e9ddd2;padding:38px 24px;text-align:center}footer .brand{font-size:22px}footer p{font-size:11px;color:#b6a8a0;margin:12px 0 0}.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#211b1b;color:white;padding:12px 18px;border-radius:30px;font-size:12px;display:none;z-index:30;max-width:90%;text-align:center}
+@media(max-width:900px){.products{grid-template-columns:repeat(2,1fr)}.hero-art{right:0;width:48%;opacity:.8}.hero-art img{height:310px}.navlinks{display:none}.account-grid,.checkout-grid{grid-template-columns:1fr}}
+@media(max-width:600px){.nav{padding:13px 16px;gap:10px;flex-wrap:wrap}.brand{font-size:21px}.search{order:3;min-width:100%;margin:0}.hero{padding:0 12px}.hero-inner{min-height:380px}.hero-copy{padding:38px 25px;max-width:100%}.hero h1{font-size:42px}.hero-art{width:100%;opacity:.22}.hero-art img{height:100%;width:100%;border-radius:0}.hero-art:before{display:none}.benefits{grid-template-columns:1fr}.products{gap:10px}.product-image{height:175px}main{padding:0 14px 45px}.admin-grid,.fields{grid-template-columns:1fr}.field.full,.fields .full{grid-column:auto}.account{padding:8px 14px}}
+</style>
+</head>
+<body>
+<div class="topbar">Complimentary delivery untuk pembelian tertentu · Discover your signature scent</div>
+<header>
+  <nav class="nav">
+    <div class="brand">High<span> </span>Parfums</div>
+    <div class="navlinks">
+      <a href="#produk">Koleksi</a>
+      <a href="#tentang">Tentang kami</a>
+      <a href="#akunSection" id="accountNav" style="display:none">Akun & Pesanan</a>
+      <a href="#admin" id="adminNav" style="display:none">Kelola produk</a>
+    </div>
+    <div class="search">⌕ <input id="search" placeholder="Cari nama parfum..."></div>
+    <button class="btn btn-light" id="loginBtn">Login Google</button>
+    <button class="btn btn-light" id="accountBtn" style="display:none"></button>
+    <button class="btn btn-light" id="logoutBtn" style="display:none">Logout</button>
+    <button class="btn btn-dark" id="cartBtn">Tas belanja (<span id="cartCount">0</span>)</button>
+  </nav>
+</header>
+
+<div class="account">
+  <span id="accountInfo">Silakan login Google (Firebase Auth) untuk memesan dan melihat riwayat pesanan.</span>
+  <span id="authStatusMeta"></span>
+</div>
+
+<section class="hero">
+  <div class="hero-inner">
+    <div class="hero-copy">
+      <div class="eyebrow">The art of fragrance</div>
+      <h1>Wangi yang bercerita tentangmu.</h1>
+      <p>Temukan aroma istimewa untuk setiap suasana. Pilihan parfum elegan dengan karakter yang tak mudah dilupakan.</p>
+      <a class="btn" href="#produk">JELAJAHI KOLEKSI ↗</a>
+    </div>
+    <div class="hero-art">
+      <img src="https://images.unsplash.com/photo-1594035910387-fea47794261f?w=900" alt="Botol parfum elegan">
+    </div>
+  </div>
+</section>
+
+<main>
+  <section class="benefits" id="tentang">
+    <div class="benefit"><b>✦ Aroma pilihan</b><span>Koleksi untuk berbagai karakter</span></div>
+    <div class="benefit"><b>◇ Packaging aman</b><span>Dikemas rapi sebelum dikirim</span></div>
+    <div class="benefit"><b>⌁ Akun Firebase Auth</b><span>Profil & riwayat pesanan tersinkron otomatis</span></div>
+  </section>
+
+  <section id="produk">
+    <div class="section-head">
+      <div><div class="eyebrow">Our collection</div><h2>Temukan aroma favoritmu</h2></div>
+      <p id="productCount"></p>
+    </div>
+    <div class="toolbar">
+      <span class="filter">✦ BEST SELLER & NEW ARRIVAL</span>
+      <select id="sortProducts" class="filter" aria-label="Urutkan produk">
+        <option value="default">Urutkan produk</option>
+        <option value="sold">Paling banyak terjual</option>
+        <option value="rating">Rating tertinggi</option>
+        <option value="price-low">Harga terendah</option>
+        <option value="price-high">Harga tertinggi</option>
+      </select>
+    </div>
+    <div class="products" id="products"></div>
+  </section>
+
+  <section class="account-card" id="akunSection">
+    <div class="eyebrow">Firebase Authentication</div>
+    <h2>Profil Akun & Riwayat Pesanan</h2>
+    <div class="account-grid">
+      <div>
+        <div class="profile-box">
+          <div class="profile-head">
+            <img id="profilePhoto" src="" alt="Foto Profil" style="display:none">
+            <div>
+              <b id="profileName" style="font-size:17px;font-family:Georgia,serif"></b>
+              <div id="profileEmail" style="font-size:12px;color:#5e5552"></div>
+            </div>
+          </div>
+          <div class="profile-meta" id="profileMeta"></div>
+        </div>
+
+        <form id="profileForm" style="margin-top:14px">
+          <div class="fields">
+            <div class="field full"><label>Nama lengkap (tersimpan di Firestore)</label><input id="profDisplayName" required></div>
+            <div class="field full"><label>Nomor WhatsApp default</label><input id="profPhone" type="tel" placeholder="08xxxxxxxxxx"></div>
+            <div class="field full"><label>Alamat pengiriman utama</label><textarea id="profAddress" rows="2" placeholder="Alamat lengkap untuk checkout lebih cepat"></textarea></div>
+          </div>
+          <div style="margin-top:12px">
+            <button type="submit" class="btn btn-dark" id="saveProfileBtn">Simpan Profil Pengiriman</button>
+          </div>
+        </form>
+      </div>
+
+      <div>
+        <h3 style="font:20px Georgia,serif;margin:0 0 12px">Riwayat Pesanan Saya</h3>
+        <div id="myOrdersList"><p style="font-size:12px;color:var(--muted)">Memuat pesanan...</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="checkout" id="checkout">
+    <h2>Checkout pesanan</h2>
+    <div class="checkout-grid">
+      <div>
+        <div class="fields">
+          <div class="field"><label>Nama penerima</label><input id="customer" placeholder="Nama lengkap"></div>
+          <div class="field"><label>Nomor WhatsApp</label><input id="phone" type="tel" placeholder="08xxxxxxxxxx"></div>
+          <div class="field full"><label>Alamat lengkap</label><textarea id="address" rows="3" placeholder="Jalan, nomor rumah, kecamatan, kota, kode pos"></textarea></div>
+          <div class="field">
+            <label>Kurir ekspedisi</label>
+            <select id="courier">
+              <option value="12000">JNE Reguler — Rp12.000</option>
+              <option value="14000">J&T Express — Rp14.000</option>
+              <option value="10000">SiCepat REG — Rp10.000</option>
+              <option value="15000">PosAja — Rp15.000</option>
+              <option value="18000">AnterAja — Rp18.000</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Metode pembayaran</label>
+            <select id="payment">
+              <option value="DANA">DANA</option>
+              <option value="Transfer bank (konfirmasi manual)">Transfer bank (konfirmasi manual)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="summary" id="summary"></div>
+        <div class="notice">Pembayaran DANA / transfer bank dikonfirmasi manual oleh admin toko setelah pesanan tercatat.</div>
+        <button class="btn btn-dark" id="orderBtn">Buat pesanan</button>
+        <button class="btn btn-light" id="closeCheckoutBtn">Lanjut belanja</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="admin" id="admin">
+    <div class="admin-top">
+      <div>
+        <div class="eyebrow">Store management</div>
+        <h2>Kelola katalog parfum</h2>
+        <p>Panel ini hanya tersedia untuk akun admin (<span id="adminEmailLabel"></span>).</p>
+      </div>
+      <button class="btn btn-dark" id="toggleAdminBtn">Buka panel admin</button>
+    </div>
+    <div class="admin-panel" id="adminPanel">
+      <form id="productForm">
+        <input type="hidden" id="editId">
+        <div class="admin-grid">
+          <div class="field"><label>Nama parfum</label><input id="pName" required placeholder="Contoh: Velvet Rose"></div>
+          <div class="field"><label>Kategori / jenis aroma</label><input id="pCategory" placeholder="Floral · Eau de Parfum"></div>
+          <div class="field"><label>Harga (Rupiah)</label><input id="pPrice" type="number" min="0" required placeholder="150000"></div>
+          <div class="field"><label>Jumlah terjual</label><input id="pSold" type="number" min="0" value="0"></div>
+          <div class="field full"><label>URL foto produk</label><input id="pImage" type="url" placeholder="https://..."></div>
+          <div class="field full"><label>Deskripsi singkat</label><textarea id="pDesc" rows="2" placeholder="Deskripsikan karakter aroma parfum"></textarea></div>
+        </div>
+        <div class="admin-actions">
+          <button class="btn btn-dark" type="submit" id="saveBtn">Simpan produk</button>
+          <button class="btn btn-light" type="button" id="resetFormBtn">Kosongkan form</button>
+        </div>
+      </form>
+      <div class="manage-list" id="manageList"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="brand">High<span>.</span>PARFUMS</div>
+  <p>Find a scent that feels like you. © 2026 High Parfums</p>
+</footer>
+<div class="toast" id="toast"></div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getFirestore,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDwgsf4dHNhAyLpI79M8MhHwtYilWXkSco",
+  authDomain: "high-parfum.firebaseapp.com",
+  projectId: "high-parfum",
+  storageBucket: "high-parfum.firebasestorage.app",
+  messagingSenderId: "29813891667",
+  appId: "1:29813891667:web:6515601b95c429135c5ca6",
+  firestoreDatabaseId: "ai-studio-bc0103d9-5388-4cf1-a722-f52944a16d2d"
+};
+
+const ADMIN_EMAIL = "rendibanjar3@gmail.com";
+document.getElementById("adminEmailLabel").textContent = ADMIN_EMAIL;
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = firebaseConfig.firestoreDatabaseId
+  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+  : getFirestore(app);
+
+const provider = new GoogleAuthProvider();
+provider.setCustomParameters({ prompt: "select_account" });
+
+const starterProducts = [
+  { id: "velvet-rose", name: "Velvet Rose", category: "Floral · Eau de Parfum", price: 189000, rating: 4.9, reviews: 128, sold: 850, desc: "Aroma mawar lembut dengan sentuhan musk yang elegan.", image: "https://images.unsplash.com/photo-1594035910387-fea47794261f?w=700", tag: "Best seller" },
+  { id: "noir-intense", name: "Noir Intense", category: "Woody · Eau de Parfum", price: 225000, rating: 4.8, reviews: 96, sold: 620, desc: "Karakter hangat, tegas, dan memikat untuk malam hari.", image: "https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?w=700", tag: "Signature" },
+  { id: "blooming-muse", name: "Blooming Muse", category: "Fresh · Eau de Toilette", price: 149000, rating: 4.7, reviews: 214, sold: 1200, desc: "Perpaduan segar yang ringan untuk aktivitas harian.", image: "https://images.unsplash.com/photo-1595425970377-c9703cf48b6d?w=700", tag: "Favorit" },
+  { id: "oud-prestige", name: "Oud Prestige", category: "Oriental · Eau de Parfum", price: 279000, rating: 4.9, reviews: 74, sold: 430, desc: "Nuansa oud dan amber yang mewah dan tahan lama.", image: "https://images.unsplash.com/photo-1615634260167-c8cdede054de?w=700", tag: "Premium" },
+  { id: "pure-serenity", name: "Pure Serenity", category: "Clean · Eau de Parfum", price: 169000, rating: 4.8, reviews: 183, sold: 970, desc: "Aroma bersih dan menenangkan dengan kesan minimalis.", image: "https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?w=700", tag: "New" },
+  { id: "amber-dusk", name: "Amber Dusk", category: "Amber · Eau de Parfum", price: 199000, rating: 4.6, reviews: 51, sold: 310, desc: "Amber hangat dengan jejak aroma yang lembut.", image: "https://images.unsplash.com/photo-1595425970377-c9703cf48b6d?w=700", tag: "Limited" },
+  { id: "citrus-blanc", name: "Citrus Blanc", category: "Citrus · Eau de Toilette", price: 135000, rating: 4.8, reviews: 89, sold: 540, desc: "Ledakan citrus cerah yang segar dan energik.", image: "https://images.unsplash.com/photo-1590736969955-71cc94901144?w=700", tag: "Fresh" },
+  { id: "midnight-bloom", name: "Midnight Bloom", category: "Floral · Eau de Parfum", price: 215000, rating: 4.7, reviews: 142, sold: 1100, desc: "Bunga putih dan vanilla untuk kesan anggun.", image: "https://images.unsplash.com/photo-1541643600914-78b084683601?w=700", tag: "Popular" }
+];
+
+let products = [];
+let cart = {};
+let currentUser = null;
+let userProfile = null;
+let isAdmin = false;
+let productsUnsubscribe = null;
+let ordersUnsubscribe = null;
+let seeded = false;
+
+const rupiah = (n) => "Rp" + Number(n || 0).toLocaleString("id-ID");
+const escapeHTML = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeImage = (url) => url || "https://placehold.co/600x700/ece3d9/6c4b42?text=HIGH+PARFUMS";
+
+function toast(message) {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.style.display = "block";
+  clearTimeout(window.toastTimer);
+  window.toastTimer = setTimeout(() => { el.style.display = "none"; }, 2800);
+}
+
+async function loginWithGoogle() {
+  try {
+    await signInWithPopup(auth, provider);
+    toast("Berhasil login dengan Google");
+  } catch (error) {
+    if (error?.code === "auth/popup-closed-by-user" || error?.code === "auth/cancelled-popup-request") {
+      toast("Login dibatalkan karena jendela Google ditutup.");
+    } else if (error?.code === "auth/popup-blocked") {
+      toast("Popup diblokir browser. Izinkan popup untuk situs ini.");
+    } else {
+      console.error(error);
+      toast("Login gagal: " + (error?.message || "Terjadi kesalahan"));
+    }
+  }
+}
+
+async function logoutGoogle() {
+  try {
+    await signOut(auth);
+    toast("Anda telah logout.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function syncUserFromAuth(user) {
+  if (!user || !user.email || !user.emailVerified) return;
+  const userRef = doc(db, "users", user.uid);
+  const displayName = (user.displayName || user.email.split("@")[0] || "Pengguna").slice(0, 120);
+  const photoURL = (user.photoURL || "").slice(0, 500);
+  const providerId = (user.providerData?.[0]?.providerId || "google.com").slice(0, 64);
+
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) {
+    await setDoc(userRef, {
+      uid: user.uid,
+      email: user.email,
+      displayName,
+      photoURL,
+      providerId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      lastLoginAt: serverTimestamp()
+    });
+    userProfile = { uid: user.uid, email: user.email, displayName, photoURL, providerId };
+  } else {
+    await updateDoc(userRef, {
+      email: user.email,
+      displayName,
+      photoURL,
+      providerId,
+      lastLoginAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    userProfile = { ...snap.data(), uid: user.uid, email: user.email, displayName, photoURL, providerId };
+  }
+  renderAuthProfileUI();
+}
+
+function renderAuthProfileUI() {
+  const akunSection = document.getElementById("akunSection");
+  const accountNav = document.getElementById("accountNav");
+  const accountBtn = document.getElementById("accountBtn");
+
+  if (!currentUser) {
+    akunSection.classList.remove("show");
+    accountNav.style.display = "none";
+    accountBtn.style.display = "none";
+    return;
+  }
+
+  const name = userProfile?.displayName || currentUser.displayName || currentUser.email.split("@")[0];
+  akunSection.classList.add("show");
+  accountNav.style.display = "inline";
+  accountBtn.style.display = "inline-flex";
+  accountBtn.innerHTML = (currentUser.photoURL ? `<img class="avatar" src="${escapeHTML(currentUser.photoURL)}" referrerpolicy="no-referrer" alt="">` : "") + `<span>${escapeHTML(name)}</span>`;
+
+  const photoEl = document.getElementById("profilePhoto");
+  if (currentUser.photoURL) {
+    photoEl.src = currentUser.photoURL;
+    photoEl.style.display = "block";
+  } else {
+    photoEl.style.display = "none";
+  }
+
+  document.getElementById("profileName").textContent = name;
+  document.getElementById("profileEmail").textContent = currentUser.email;
+  document.getElementById("profileMeta").innerHTML =
+    `UID Firebase: <b>${escapeHTML(currentUser.uid)}</b><br>` +
+    `Status Email: <b>${currentUser.emailVerified ? "Terverifikasi" : "Belum Terverifikasi"}</b> · Peran: <b>${isAdmin ? "Admin Toko" : "Pelanggan"}</b><br>` +
+    `Provider: <b>${escapeHTML(currentUser.providerData?.[0]?.providerId || "google.com")}</b>`;
+
+  document.getElementById("profDisplayName").value = name;
+  document.getElementById("profPhone").value = userProfile?.phone || "";
+  document.getElementById("profAddress").value = userProfile?.defaultAddress || "";
+
+  if (!document.getElementById("customer").value) document.getElementById("customer").value = name;
+  if (!document.getElementById("phone").value && userProfile?.phone) document.getElementById("phone").value = userProfile.phone;
+  if (!document.getElementById("address").value && userProfile?.defaultAddress) document.getElementById("address").value = userProfile.defaultAddress;
+}
+
+function subscribeUserOrders(uid) {
+  if (ordersUnsubscribe) { ordersUnsubscribe(); ordersUnsubscribe = null; }
+  const q = query(collection(db, "orders"), where("customerUid", "==", uid), limit(25));
+  ordersUnsubscribe = onSnapshot(q, (snapshot) => {
+    const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    const el = document.getElementById("myOrdersList");
+    if (!list.length) {
+      el.innerHTML = `<p style="font-size:12px;color:var(--muted)">Belum ada pesanan yang dibuat dengan akun ini.</p>`;
+      return;
+    }
+    el.innerHTML = list.map((o) => `
+      <div class="order-item">
+        <div class="order-head">
+          <span>#${escapeHTML(o.id.slice(0, 10))}</span>
+          <span class="status-tag">${escapeHTML(o.status)}</span>
+        </div>
+        <div>${(o.items || []).map((i) => `${escapeHTML(i.name)} × ${i.quantity}`).join(", ")}</div>
+        <div style="margin-top:6px;display:flex;justify-content:space-between;color:var(--muted)">
+          <span>${escapeHTML(o.payment)}</span>
+          <b style="color:var(--ink)">${rupiah(o.total)}</b>
+        </div>
+      </div>`).join("");
+  }, (err) => {
+    console.error(err);
+  });
+}
+
+onAuthStateChanged(auth, async (user) => {
+  currentUser = user;
+  isAdmin = !!user && user.emailVerified && (user.email || "").toLowerCase() === ADMIN_EMAIL;
+
+  document.getElementById("loginBtn").style.display = user ? "none" : "inline-flex";
+  document.getElementById("logoutBtn").style.display = user ? "inline-flex" : "none";
+  document.getElementById("accountInfo").textContent = user
+    ? `Login sebagai: ${user.displayName || user.email} (${user.email})${isAdmin ? " · ADMIN" : ""}`
+    : "Silakan login Google (Firebase Auth) untuk memesan dan melihat riwayat pesanan.";
+  document.getElementById("authStatusMeta").textContent = user ? `UID: ${user.uid}` : "";
+  document.getElementById("admin").classList.toggle("visible", isAdmin);
+  document.getElementById("adminNav").style.display = isAdmin ? "inline" : "none";
+
+  if (user) {
+    try {
+      await syncUserFromAuth(user);
+    } catch (err) {
+      console.error(err);
+      toast("Profil Auth termuat, cek Firestore Rules untuk /users.");
+    }
+    subscribeUserOrders(user.uid);
+  } else {
+    userProfile = null;
+    if (ordersUnsubscribe) { ordersUnsubscribe(); ordersUnsubscribe = null; }
+    renderAuthProfileUI();
+    closeCheckout();
+  }
+  subscribeProducts();
+});
+
+function subscribeProducts() {
+  if (productsUnsubscribe) { productsUnsubscribe(); productsUnsubscribe = null; }
+  const q = query(collection(db, "products"), limit(50));
+  productsUnsubscribe = onSnapshot(q, async (snapshot) => {
+    if (snapshot.empty && isAdmin && !seeded) {
+      seeded = true;
+      try {
+        const batch = writeBatch(db);
+        starterProducts.forEach((p) => {
+          const { id, ...fields } = p;
+          batch.set(doc(db, "products", id), {
+            ...fields,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+        });
+        await batch.commit();
+      } catch (e) {
+        console.error(e);
+        toast("Gagal menyiapkan produk awal. Periksa Firestore Rules.");
+      }
+      return;
+    }
+    products = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    renderProducts();
+  }, (error) => {
+    console.error(error);
+    toast("Tidak dapat memuat katalog dari Firestore.");
+  });
+}
+
+function renderProducts() {
+  const q = (document.getElementById("search")?.value || "").toLowerCase();
+  const filtered = products.filter((p) => (p.name + " " + p.category + " " + p.desc).toLowerCase().includes(q));
+  const sort = document.getElementById("sortProducts")?.value || "default";
+  if (sort === "sold") filtered.sort((a, b) => (b.sold || 0) - (a.sold || 0));
+  if (sort === "rating") filtered.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+  if (sort === "price-low") filtered.sort((a, b) => a.price - b.price);
+  if (sort === "price-high") filtered.sort((a, b) => b.price - a.price);
+
+  document.getElementById("productCount").textContent = filtered.length + " produk";
+  document.getElementById("products").innerHTML = filtered.map((p) => `
+    <article class="product">
+      <div class="product-image">
+        <img src="${escapeHTML(safeImage(p.image))}" alt="${escapeHTML(p.name)}" onerror="this.src='https://placehold.co/600x700/ece3d9/6c4b42?text=HIGH+PARFUMS'">
+        <span class="pill">${escapeHTML(p.tag || "Collection")}</span>
+      </div>
+      <div class="product-info">
+        <div class="category">${escapeHTML(p.category || "Fragrance")}</div>
+        <h3>${escapeHTML(p.name)}</h3>
+        <div class="desc">${escapeHTML(p.desc || "Temukan karakter aroma favoritmu.")}</div>
+        <div class="price-row"><span class="price">${rupiah(p.price)}</span><span class="category">${escapeHTML(p.tag || "High Parfums")}</span></div>
+        <div class="sales-meta"><span class="rating">★ ${(Number(p.rating) || 5).toFixed(1)} <span style="color:var(--muted);font-weight:400">(${Number(p.reviews) || 0} ulasan)</span></span><span class="sold">Terjual ${(Number(p.sold) || 0).toLocaleString("id-ID")}</span></div>
+        <div class="product-actions"><button class="btn btn-dark" data-add="${escapeHTML(p.id)}">＋ Tambah ke tas</button></div>
+      </div>
+    </article>`).join("") || "<p>Produk tidak ditemukan.</p>";
+  renderManageList();
+}
+
+function renderManageList() {
+  const el = document.getElementById("manageList");
+  if (!el) return;
+  if (!isAdmin) { el.innerHTML = ""; return; }
+  el.innerHTML = "<h3 style='font:20px Georgia;margin:18px 0 5px'>Daftar produk & harga</h3>" + products.map((p) => `
+    <div class="manage-row">
+      <div><b>${escapeHTML(p.name)}</b><small>${rupiah(p.price)} · ${escapeHTML(p.category || "Fragrance")}</small></div>
+      <button class="mini" data-edit="${escapeHTML(p.id)}">Edit</button>
+      <button class="mini danger" data-del="${escapeHTML(p.id)}">Hapus</button>
+    </div>`).join("");
+}
+
+function closeCheckout() {
+  document.getElementById("checkout").classList.remove("show");
+}
+
+function cartItems() {
+  return products.filter((p) => cart[p.id]).map((p) => ({ ...p, qty: cart[p.id] }));
+}
+
+function updateCartCount() {
+  document.getElementById("cartCount").textContent = Object.values(cart).reduce((a, b) => a + b, 0);
+}
+
+function updateSummary() {
+  const items = cartItems();
+  const subtotal = items.reduce((s, p) => s + p.price * p.qty, 0);
+  const courierSel = document.getElementById("courier");
+  const shipping = Number(courierSel.value);
+  document.getElementById("summary").innerHTML = "<b>Rincian pembelian</b>" +
+    items.map((p) => `<div class="sumrow"><span>${escapeHTML(p.name)} × ${p.qty}</span><b>${rupiah(p.price * p.qty)}</b></div>`).join("") +
+    `<div class="sumrow"><span>Ongkir (${escapeHTML(courierSel.selectedOptions[0].text.split(" — ")[0])})</span><b>${rupiah(shipping)}</b></div>
+    <div class="sumrow"><span>Email pemesan</span><b style="overflow-wrap:anywhere">${escapeHTML(currentUser?.email || "")}</b></div>
+    <div class="sumrow sumtotal"><span>Total pembayaran</span><span>${rupiah(subtotal + shipping)}</span></div>`;
+}
+
+document.getElementById("loginBtn").addEventListener("click", loginWithGoogle);
+document.getElementById("logoutBtn").addEventListener("click", logoutGoogle);
+document.getElementById("accountBtn").addEventListener("click", () => {
+  document.getElementById("akunSection").scrollIntoView({ behavior: "smooth" });
+});
+document.getElementById("search").addEventListener("input", renderProducts);
+document.getElementById("sortProducts").addEventListener("change", renderProducts);
+document.getElementById("courier").addEventListener("change", updateSummary);
+document.getElementById("closeCheckoutBtn").addEventListener("click", closeCheckout);
+
+document.getElementById("cartBtn").addEventListener("click", () => {
+  if (!Object.keys(cart).length) { toast("Tas belanja masih kosong"); return; }
+  if (!currentUser) { toast("Login Google terlebih dahulu untuk memesan."); loginWithGoogle(); return; }
+  document.getElementById("checkout").classList.add("show");
+  document.getElementById("checkout").scrollIntoView({ behavior: "smooth" });
+  updateSummary();
+});
+
+document.getElementById("products").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-add]");
+  if (!btn) return;
+  const id = btn.getAttribute("data-add");
+  cart[id] = (cart[id] || 0) + 1;
+  updateCartCount();
+  toast("Parfum ditambahkan ke tas belanja");
+});
+
+document.getElementById("profileForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!currentUser) return;
+  const btn = document.getElementById("saveProfileBtn");
+  btn.disabled = true;
+  try {
+    const displayName = document.getElementById("profDisplayName").value.trim().slice(0, 120);
+    const phone = document.getElementById("profPhone").value.trim().slice(0, 30);
+    const defaultAddress = document.getElementById("profAddress").value.trim().slice(0, 500);
+    await updateDoc(doc(db, "users", currentUser.uid), {
+      displayName,
+      phone,
+      defaultAddress,
+      updatedAt: serverTimestamp()
+    });
+    userProfile = { ...userProfile, displayName, phone, defaultAddress };
+    toast("Profil pengiriman berhasil disimpan");
+  } catch (err) {
+    console.error(err);
+    toast("Gagal menyimpan profil: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("orderBtn").addEventListener("click", async () => {
+  if (!currentUser) { toast("Login Google diperlukan untuk memesan."); return; }
+  const name = document.getElementById("customer").value.trim().slice(0, 120);
+  const phone = document.getElementById("phone").value.trim().slice(0, 30);
+  const address = document.getElementById("address").value.trim().slice(0, 500);
+  if (!name || phone.length < 6 || address.length < 5) {
+    toast("Lengkapi nama, nomor WhatsApp (min. 6 digit), dan alamat.");
+    return;
+  }
+  const items = cartItems();
+  if (!items.length) { toast("Keranjang belanja kosong."); return; }
+
+  const subtotal = items.reduce((s, p) => s + p.price * p.qty, 0);
+  const shipping = Number(document.getElementById("courier").value);
+  const total = subtotal + shipping;
+  const courier = document.getElementById("courier").selectedOptions[0].text;
+  const payment = document.getElementById("payment").value;
+
+  const btn = document.getElementById("orderBtn");
+  btn.disabled = true;
+  btn.textContent = "Menyimpan pesanan...";
+
+  try {
+    await addDoc(collection(db, "orders"), {
+      customerUid: currentUser.uid,
+      customerEmail: currentUser.email,
+      customerName: name,
+      phone,
+      address,
+      courier,
+      payment,
+      items: items.map((p) => ({
+        productId: p.id,
+        name: p.name.slice(0, 120),
+        price: Number(p.price),
+        quantity: Math.floor(p.qty)
+      })),
+      subtotal,
+      shipping,
+      total,
+      status: "Menunggu konfirmasi",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    cart = {};
+    updateCartCount();
+    closeCheckout();
+    toast("Pesanan berhasil dicatat! Pantau status di menu Akun & Pesanan.");
+  } catch (error) {
+    console.error(error);
+    toast("Pesanan gagal disimpan: " + error.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Buat pesanan";
+  }
+});
+
+document.getElementById("toggleAdminBtn").addEventListener("click", () => {
+  if (!isAdmin) return;
+  document.getElementById("adminPanel").classList.toggle("show");
+});
+
+document.getElementById("resetFormBtn").addEventListener("click", () => {
+  document.getElementById("productForm").reset();
+  document.getElementById("editId").value = "";
+  document.getElementById("saveBtn").textContent = "Simpan produk";
+});
+
+document.getElementById("productForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!isAdmin) return;
+  const editId = document.getElementById("editId").value;
+  const item = {
+    name: document.getElementById("pName").value.trim().slice(0, 120),
+    category: (document.getElementById("pCategory").value.trim() || "Fragrance").slice(0, 80),
+    price: Number(document.getElementById("pPrice").value),
+    sold: Math.max(0, Math.floor(Number(document.getElementById("pSold").value) || 0)),
+    image: document.getElementById("pImage").value.trim().slice(0, 500),
+    desc: document.getElementById("pDesc").value.trim().slice(0, 400),
+    rating: 5,
+    reviews: 0,
+    tag: "Collection",
+    updatedAt: serverTimestamp()
+  };
+
+  try {
+    if (editId) {
+      const old = products.find((p) => p.id === editId);
+      await updateDoc(doc(db, "products", editId), {
+        ...item,
+        rating: Number(old?.rating ?? 5),
+        reviews: Math.floor(Number(old?.reviews ?? 0)),
+        tag: old?.tag || "Collection"
+      });
+      toast("Produk berhasil diperbarui");
+    } else {
+      await addDoc(collection(db, "products"), {
+        ...item,
+        createdAt: serverTimestamp()
+      });
+      toast("Produk baru berhasil ditambahkan");
+    }
+    document.getElementById("resetFormBtn").click();
+  } catch (err) {
+    console.error(err);
+    toast("Gagal menyimpan produk: " + err.message);
+  }
+});
+
+document.getElementById("manageList").addEventListener("click", async (e) => {
+  if (!isAdmin) return;
+  const editBtn = e.target.closest("[data-edit]");
+  if (editBtn) {
+    const p = products.find((x) => x.id === editBtn.getAttribute("data-edit"));
+    if (!p) return;
+    document.getElementById("editId").value = p.id;
+    document.getElementById("pName").value = p.name || "";
+    document.getElementById("pCategory").value = p.category || "";
+    document.getElementById("pPrice").value = p.price || 0;
+    document.getElementById("pSold").value = p.sold || 0;
+    document.getElementById("pImage").value = p.image || "";
+    document.getElementById("pDesc").value = p.desc || "";
+    document.getElementById("saveBtn").textContent = "Simpan perubahan";
+    document.getElementById("productForm").scrollIntoView({ behavior: "smooth" });
+    return;
+  }
+
+  const delBtn = e.target.closest("[data-del]");
+  if (delBtn) {
+    const id = delBtn.getAttribute("data-del");
+    try {
+      await deleteDoc(doc(db, "products", id));
+      delete cart[id];
+      updateCartCount();
+      toast("Produk dihapus");
+    } catch (err) {
+      console.error(err);
+      toast("Gagal menghapus: " + err.message);
+    }
+  }
+});
+</script>
+</body>
+</html>

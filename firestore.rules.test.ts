@@ -1,0 +1,97 @@
+/**
+ * Security Rules Verification Specification for High Parfums ("Dirty Dozen" Test Suite)
+ * Run against Firebase Firestore Emulator with @firebase/rules-unit-testing when testing locally.
+ */
+export const dirtyDozenPayloads = [
+  {
+    name: '1. Unauthenticated order creation',
+    auth: null,
+    path: 'orders/order_unauth',
+    op: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '2. Email spoofing admin bypass (email_verified: false)',
+    auth: { uid: 'spoof_uid', email: 'rendibanjar3@gmail.com', email_verified: false },
+    path: 'products/velvet-rose',
+    op: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '3. Shadow field injection (isAdmin: true) on user profile',
+    auth: { uid: 'user_1', email: 'buyer@example.com', email_verified: true },
+    path: 'users/user_1',
+    op: 'create',
+    payload: { uid: 'user_1', email: 'buyer@example.com', displayName: 'Buyer', isAdmin: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '4. Cross-user PII read on /users/{userId}',
+    auth: { uid: 'user_2', email: 'other@example.com', email_verified: true },
+    path: 'users/user_1',
+    op: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '5. Blanket /orders list scraping by non-admin',
+    auth: { uid: 'user_2', email: 'other@example.com', email_verified: true },
+    path: 'orders',
+    op: 'list_unscoped',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '6. Order identity spoofing (customerUid mismatch)',
+    auth: { uid: 'user_1', email: 'buyer@example.com', email_verified: true },
+    path: 'orders/order_spoof',
+    op: 'create',
+    payload: { customerUid: 'user_2', customerEmail: 'buyer@example.com' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '7. Order status shortcutting (initial status Selesai)',
+    auth: { uid: 'user_1', email: 'buyer@example.com', email_verified: true },
+    path: 'orders/order_shortcut',
+    op: 'create',
+    payload: { status: 'Selesai' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '8. Order total manipulation (total != subtotal + shipping)',
+    auth: { uid: 'user_1', email: 'buyer@example.com', email_verified: true },
+    path: 'orders/order_tamper',
+    op: 'create',
+    payload: { subtotal: 189000, shipping: 12000, total: 1 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '9. Customer attempting to advance order status to Dikirim',
+    auth: { uid: 'user_1', email: 'buyer@example.com', email_verified: true },
+    path: 'orders/order_1',
+    op: 'update',
+    payload: { status: 'Dikirim' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '10. Non-admin tampering product price',
+    auth: { uid: 'user_1', email: 'buyer@example.com', email_verified: true },
+    path: 'products/velvet-rose',
+    op: 'update',
+    payload: { price: 1 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '11. ID poisoning attack with invalid characters',
+    auth: { uid: 'user_1', email: 'buyer@example.com', email_verified: true },
+    path: 'orders/invalid$id..test',
+    op: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '12. Client timestamp forgery on profile creation',
+    auth: { uid: 'user_1', email: 'buyer@example.com', email_verified: true },
+    path: 'users/user_1',
+    op: 'create',
+    payload: { createdAt: '2020-01-01T00:00:00Z' },
+    expected: 'PERMISSION_DENIED',
+  },
+];

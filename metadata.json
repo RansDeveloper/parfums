@@ -1,0 +1,8 @@
+{
+  "name": "High Parfums",
+  "description": "Boutique fragrance storefront with Firebase Authentication, Cloud Firestore catalog, shopping bag checkout, and admin management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

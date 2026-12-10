@@ -1,11 +1,42 @@
-<div align="center">
+# High Parfums — Fragrance Store
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Website toko parfum **High Parfums** berbasis React, TypeScript, Tailwind CSS, dan Firebase (Firebase Authentication + Cloud Firestore).
 
-  <h1>Built with AI Studio</h2>
+## Fitur Utama
+- **Login Google (Firebase Auth)**: Sinkronisasi otomatis profil pengguna (`uid`, nama, email terverifikasi, foto profil) ke koleksi `users/{uid}` di Firestore.
+- **Katalog Parfum Interaktif**: Pencarian, filter kategori aroma, pengurutan harga/rating/terjual, dan keranjang belanja.
+- **Checkout & Riwayat Pesanan**: Pengisian otomatis data penerima dari profil akun Firebase serta pemantauan status pesanan pengguna.
+- **Panel Admin**: Manajemen tambah/edit/hapus produk dan status pesanan khusus akun admin (`rendibanjar3@gmail.com`).
+- **Versi Satu File HTML**: Tersedia juga versi standalone di `public/high-parfums.html`.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Menjalankan Secara Lokal
+```bash
+npm install
+npm run dev
+```
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Cara Upload ke GitHub & Deploy ke GitHub Pages
 
-</div>
+1. Buat repository baru di GitHub (misalnya `high-parfums`).
+2. Jalankan perintah berikut di folder proyek:
+   ```bash
+   git init
+   git add .
+   git commit -m "Initial commit High Parfums"
+   git branch -M main
+   git remote add origin https://github.com/USERNAME_ANDA/high-parfums.git
+   git push -u origin main
+   ```
+3. Buka **Settings → Pages** di repository GitHub Anda, lalu pada bagian **Build and deployment → Source**, pilih **GitHub Actions**.
+4. Workflow `.github/workflows/deploy.yml` akan otomatis membangun dan mempublikasikan website ke `https://USERNAME_ANDA.github.io/high-parfums/`.
+
+## Penting: Aktifkan Domain GitHub di Firebase Auth
+Agar login Google berfungsi di website GitHub Pages:
+1. Buka **Firebase Console** → project `high-parfum`.
+2. Masuk ke **Authentication → Settings → Authorized domains**.
+3. Klik **Add domain** dan tambahkan `USERNAME_ANDA.github.io`.
+
+## Deploy Firestore Rules (Opsional via CLI)
+```bash
+npx firebase deploy --only firestore:rules
+```

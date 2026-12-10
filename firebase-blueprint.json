@@ -1,0 +1,253 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile synced from Firebase Authentication with optional saved shipping defaults.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email from Firebase Auth",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Firebase Auth",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL from Firebase Auth",
+          "maxLength": 500
+        },
+        "providerId": {
+          "type": "string",
+          "description": "Primary Firebase Auth provider identifier",
+          "maxLength": 64
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional default WhatsApp or phone number",
+          "maxLength": 30
+        },
+        "defaultAddress": {
+          "type": "string",
+          "description": "Optional saved shipping address",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt", "lastLoginAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Fragrance catalog item sold in the High Parfums storefront.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Fragrance product name",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "description": "Scent family and concentration",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "price": {
+          "type": "number",
+          "description": "Price in IDR"
+        },
+        "rating": {
+          "type": "number",
+          "description": "Average rating from 0 to 5"
+        },
+        "reviews": {
+          "type": "integer",
+          "description": "Total review count"
+        },
+        "sold": {
+          "type": "integer",
+          "description": "Total units sold"
+        },
+        "desc": {
+          "type": "string",
+          "description": "Short scent description",
+          "maxLength": 400
+        },
+        "image": {
+          "type": "string",
+          "description": "Image path or URL",
+          "maxLength": 500
+        },
+        "tag": {
+          "type": "string",
+          "description": "Editorial tag such as Best seller or Signature",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "category", "price", "sold", "rating", "reviews", "desc", "image", "tag", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer fragrance order placed by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "customerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the customer",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Customer email from Firebase Auth",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Recipient full name",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "description": "Customer WhatsApp number",
+          "minLength": 6,
+          "maxLength": 30
+        },
+        "address": {
+          "type": "string",
+          "description": "Full delivery address",
+          "minLength": 5,
+          "maxLength": 500
+        },
+        "courier": {
+          "type": "string",
+          "description": "Selected shipping courier label",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "payment": {
+          "type": "string",
+          "description": "Selected payment method",
+          "enum": ["DANA", "Transfer bank (konfirmasi manual)"]
+        },
+        "items": {
+          "type": "array",
+          "description": "Line items in the order"
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Order subtotal in IDR"
+        },
+        "shipping": {
+          "type": "number",
+          "description": "Shipping cost in IDR"
+        },
+        "total": {
+          "type": "number",
+          "description": "Total amount in IDR"
+        },
+        "status": {
+          "type": "string",
+          "description": "Order fulfillment status",
+          "enum": ["Menunggu konfirmasi", "Diproses", "Dikirim", "Selesai", "Dibatalkan"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "customerUid",
+        "customerEmail",
+        "customerName",
+        "phone",
+        "address",
+        "courier",
+        "payment",
+        "items",
+        "subtotal",
+        "shipping",
+        "total",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted admin UID registry document.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles synced from Firebase Auth."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Public fragrance catalog managed by admin."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders isolated per customerUid or viewable by admin."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted admin role documents."
+    }
+  }
+}

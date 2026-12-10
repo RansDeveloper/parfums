@@ -1,0 +1,462 @@
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { useAuth } from '../context/AuthContext';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  COURIER_OPTIONS,
+  formatRupiah,
+  LIMITS,
+  PAYMENT_METHODS,
+  sanitizeText,
+  type Order,
+  type PaymentMethod,
+  type Product,
+} from '../types';
+
+export interface CartEntry {
+  product: Product;
+  quantity: number;
+}
+
+interface CartCheckoutDrawerProps {
+  open: boolean;
+  items: CartEntry[];
+  onClose: () => void;
+  onUpdateQty: (productId: string, delta: number) => void;
+  onRemoveItem: (productId: string) => void;
+  onOrderSuccess: (orderId: string) => void;
+  onShowToast: (message: string) => void;
+}
+
+export function CartCheckoutDrawer({
+  open,
+  items,
+  onClose,
+  onUpdateQty,
+  onRemoveItem,
+  onOrderSuccess,
+  onShowToast,
+}: CartCheckoutDrawerProps) {
+  const { user, profile, loginWithGoogle, updateShippingProfile } = useAuth();
+  const [customerName, setCustomerName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [courierId, setCourierId] = useState<string>(COURIER_OPTIONS[0].id);
+  const [payment, setPayment] = useState<PaymentMethod>(PAYMENT_METHODS[0]);
+  const [saveAddressAsDefault, setSaveAddressAsDefault] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmedReceipt, setConfirmedReceipt] = useState<{
+    orderId: string;
+    total: number;
+    courier: string;
+    payment: string;
+    email: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setCustomerName((prev) => prev || profile?.displayName || user?.displayName || '');
+    setPhone((prev) => prev || profile?.phone || '');
+    setAddress((prev) => prev || profile?.defaultAddress || '');
+  }, [open, profile, user]);
+
+  if (!open) return null;
+
+  const selectedCourier =
+    COURIER_OPTIONS.find((c) => c.id === courierId) ?? COURIER_OPTIONS[0];
+  const subtotal = items.reduce(
+    (sum, entry) => sum + Number(entry.product.price) * entry.quantity,
+    0,
+  );
+  const shipping = items.length > 0 ? selectedCourier.cost : 0;
+  const total = subtotal + shipping;
+
+  const handlePlaceOrder = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!user || !user.email) {
+      onShowToast('Masuk dengan akun Google terlebih dahulu untuk memesan.');
+      await loginWithGoogle();
+      return;
+    }
+    if (!user.emailVerified) {
+      onShowToast('Email akun Firebase Anda belum terverifikasi.');
+      return;
+    }
+
+    const cleanName = sanitizeText(customerName, LIMITS.MAX_NAME_LENGTH);
+    const cleanPhone = sanitizeText(phone, LIMITS.MAX_PHONE_LENGTH);
+    const cleanAddress = sanitizeText(address, LIMITS.MAX_ADDRESS_LENGTH);
+
+    if (cleanName.length < 1 || cleanPhone.length < 6 || cleanAddress.length < 5) {
+      onShowToast('Lengkapi nama penerima, nomor WhatsApp (min. 6 digit), dan alamat lengkap.');
+      return;
+    }
+
+    if (items.length === 0) {
+      onShowToast('Tas belanja masih kosong.');
+      return;
+    }
+
+    const boundedItems = items.slice(0, LIMITS.MAX_ORDER_ITEMS).map((entry) => ({
+      productId: entry.product.id,
+      name: sanitizeText(entry.product.name, LIMITS.MAX_NAME_LENGTH),
+      price: Number(entry.product.price),
+      quantity: Math.max(1, Math.min(100, Math.floor(entry.quantity))),
+    }));
+
+    const courierLabel = sanitizeText(
+      `${selectedCourier.label} — ${formatRupiah(selectedCourier.cost)}`,
+      LIMITS.MAX_COURIER_LENGTH,
+    );
+
+    const orderPayload: Omit<Order, 'id'> = {
+      customerUid: user.uid,
+      customerEmail: user.email,
+      customerName: cleanName,
+      phone: cleanPhone,
+      address: cleanAddress,
+      courier: courierLabel,
+      payment,
+      items: boundedItems,
+      subtotal,
+      shipping,
+      total,
+      status: 'Menunggu konfirmasi',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    setSubmitting(true);
+    try {
+      const docRef = await addDoc(collection(db, 'orders'), orderPayload);
+
+      if (saveAddressAsDefault) {
+        await updateShippingProfile({
+          displayName: cleanName,
+          phone: cleanPhone,
+          defaultAddress: cleanAddress,
+        }).catch(() => {
+          // Shipping default save is best-effort after order succeeds
+        });
+      }
+
+      setConfirmedReceipt({
+        orderId: docRef.id,
+        total,
+        courier: courierLabel,
+        payment,
+        email: user.email,
+      });
+      onOrderSuccess(docRef.id);
+      onShowToast('Pesanan berhasil dicatat ke akun Anda.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'orders');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-[#211b1b]/50 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Tas Belanja & Checkout"
+    >
+      <div className="w-full max-w-xl bg-[#fffdfa] h-full overflow-y-auto border-l border-[#e6dbce] flex flex-col">
+        <div className="px-6 py-5 border-b border-[#eee6dc] flex items-center justify-between sticky top-0 bg-[#fffdfa] z-10">
+          <div className="flex items-center gap-2.5">
+            <ShoppingBag className="w-4 h-4 text-[#713b45]" />
+            <h2 className="font-serif text-2xl font-semibold text-[#211b1b]">
+              Tas Belanja & Checkout
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmedReceipt(null);
+              onClose();
+            }}
+            className="p-2 text-[#645a56] hover:text-[#211b1b] rounded-md cursor-pointer"
+            aria-label="Tutup tas belanja"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-6 flex-1 space-y-6">
+          {confirmedReceipt ? (
+            <div className="bg-[#f7f2ec] border border-[#e6dbce] p-6 space-y-4">
+              <div className="flex items-center gap-3 text-[#426b58]">
+                <CheckCircle2 className="w-6 h-6 shrink-0" />
+                <div>
+                  <p className="text-xs uppercase tracking-[0.16em] font-semibold">
+                    Pesanan Tercatat
+                  </p>
+                  <h3 className="font-serif text-2xl text-[#211b1b]">
+                    Menunggu Konfirmasi Pembayaran
+                  </h3>
+                </div>
+              </div>
+
+              <div className="border-t border-[#e0d5c8] pt-4 space-y-2 text-sm">
+                <div className="flex justify-between gap-4">
+                  <span className="text-[#746962]">ID Pesanan</span>
+                  <span className="font-mono text-xs text-[#211b1b] font-medium">
+                    {confirmedReceipt.orderId}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <span className="text-[#746962]">Email Akun</span>
+                  <span className="text-[#211b1b]">{confirmedReceipt.email}</span>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <span className="text-[#746962]">Kurir</span>
+                  <span className="text-[#211b1b]">{confirmedReceipt.courier}</span>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <span className="text-[#746962]">Pembayaran</span>
+                  <span className="text-[#211b1b]">{confirmedReceipt.payment}</span>
+                </div>
+                <div className="flex justify-between gap-4 pt-2 border-t border-[#e0d5c8] text-base font-bold text-[#211b1b] tabular-nums">
+                  <span>Total Pembayaran</span>
+                  <span>{formatRupiah(confirmedReceipt.total)}</span>
+                </div>
+              </div>
+
+              <p className="text-xs text-[#645a56] leading-relaxed">
+                Admin toko akan menghubungi nomor WhatsApp Anda untuk konfirmasi pembayaran dan resi pengiriman. Anda dapat memantau status pesanan ini di menu Akun Saya.
+              </p>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmedReceipt(null);
+                  onClose();
+                }}
+                className="w-full py-3 bg-[#211b1b] hover:bg-[#713b45] text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
+              >
+                Kembali ke Koleksi
+              </button>
+            </div>
+          ) : items.length === 0 ? (
+            <div className="py-16 text-center space-y-3">
+              <p className="font-serif text-2xl text-[#211b1b]">Tas belanja masih kosong</p>
+              <p className="text-sm text-[#746962]">
+                Pilih parfum dari katalog untuk mulai memesan.
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="mt-2 px-5 py-2.5 bg-[#211b1b] text-white text-xs font-semibold rounded-md cursor-pointer"
+              >
+                Jelajahi Koleksi
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="divide-y divide-[#eee6dc] border-b border-[#eee6dc]">
+                {items.map((entry) => (
+                  <div key={entry.product.id} className="py-4 flex items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] uppercase tracking-wider text-[#b58a55] font-semibold">
+                        {entry.product.category}
+                      </p>
+                      <h3 className="font-serif text-lg font-semibold text-[#211b1b] truncate">
+                        {entry.product.name}
+                      </h3>
+                      <p className="text-xs text-[#645a56] tabular-nums">
+                        {formatRupiah(entry.product.price)} / botol
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="inline-flex items-center border border-[#e6dbce] rounded-md bg-[#faf7f2]">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateQty(entry.product.id, -1)}
+                          className="p-2 text-[#211b1b] hover:bg-[#efe7dd] cursor-pointer"
+                          aria-label={`Kurangi ${entry.product.name}`}
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="px-3 text-xs font-semibold tabular-nums">
+                          {entry.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateQty(entry.product.id, 1)}
+                          className="p-2 text-[#211b1b] hover:bg-[#efe7dd] cursor-pointer"
+                          aria-label={`Tambah ${entry.product.name}`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onRemoveItem(entry.product.id)}
+                        className="p-2 text-[#a33] hover:bg-[#f8e9e7] rounded-md cursor-pointer"
+                        aria-label={`Hapus ${entry.product.name}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {!user ? (
+                <div className="bg-[#f7f2ec] border border-[#e6dbce] p-5 space-y-3">
+                  <p className="text-sm font-semibold text-[#211b1b]">
+                    Login Firebase diperlukan untuk menyelesaikan pesanan
+                  </p>
+                  <p className="text-xs text-[#645a56] leading-relaxed">
+                    Data nama, email, dan riwayat pesanan Anda akan terhubung otomatis dengan akun Google melalui Firebase Authentication.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void loginWithGoogle()}
+                    className="w-full py-2.5 bg-[#713b45] hover:bg-[#5c2f38] text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
+                  >
+                    Masuk dengan Google
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handlePlaceOrder} className="space-y-4">
+                  <div className="bg-[#f7f2ec] px-4 py-3 text-xs text-[#5e5552] flex items-center justify-between gap-2">
+                    <span>Akun pemesan (Firebase Auth)</span>
+                    <span className="font-semibold text-[#211b1b] truncate">
+                      {user.email}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-semibold text-[#5e5552]">
+                        Nama Penerima
+                      </span>
+                      <input
+                        type="text"
+                        required
+                        maxLength={LIMITS.MAX_NAME_LENGTH}
+                        value={customerName}
+                        onChange={(e) => setCustomerName(e.target.value)}
+                        placeholder="Nama lengkap"
+                        className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                      />
+                    </label>
+
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-semibold text-[#5e5552]">
+                        Nomor WhatsApp
+                      </span>
+                      <input
+                        type="tel"
+                        required
+                        maxLength={LIMITS.MAX_PHONE_LENGTH}
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="08xxxxxxxxxx"
+                        className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-semibold text-[#5e5552]">
+                      Alamat Pengiriman Lengkap
+                    </span>
+                    <textarea
+                      required
+                      rows={3}
+                      maxLength={LIMITS.MAX_ADDRESS_LENGTH}
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="Jalan, nomor rumah, kecamatan, kota, kode pos"
+                      className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-semibold text-[#5e5552]">
+                        Kurir Ekspedisi
+                      </span>
+                      <select
+                        value={courierId}
+                        onChange={(e) => setCourierId(e.target.value)}
+                        className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                      >
+                        {COURIER_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label} — {formatRupiah(opt.cost)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-semibold text-[#5e5552]">
+                        Metode Pembayaran
+                      </span>
+                      <select
+                        value={payment}
+                        onChange={(e) => setPayment(e.target.value as PaymentMethod)}
+                        className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                      >
+                        {PAYMENT_METHODS.map((method) => (
+                          <option key={method} value={method}>
+                            {method}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs text-[#645a56] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={saveAddressAsDefault}
+                      onChange={(e) => setSaveAddressAsDefault(e.target.checked)}
+                      className="accent-[#713b45]"
+                    />
+                    <span>Simpan nomor WhatsApp & alamat ke profil akun saya</span>
+                  </label>
+
+                  <div className="bg-[#f7f2ec] p-4 space-y-2 text-xs">
+                    <div className="flex justify-between text-[#5e5552] tabular-nums">
+                      <span>Subtotal Produk</span>
+                      <span>{formatRupiah(subtotal)}</span>
+                    </div>
+                    <div className="flex justify-between text-[#5e5552] tabular-nums">
+                      <span>Ongkir ({selectedCourier.label})</span>
+                      <span>{formatRupiah(shipping)}</span>
+                    </div>
+                    <div className="flex justify-between pt-2 border-t border-[#e0d5c8] text-base font-bold text-[#211b1b] tabular-nums">
+                      <span>Total Pembayaran</span>
+                      <span>{formatRupiah(total)}</span>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] leading-relaxed text-[#7c5618] bg-[#fff6df] px-3.5 py-2.5 border border-[#f0dfb2]">
+                    Konfirmasi pembayaran DANA atau transfer bank dilakukan secara manual melalui WhatsApp admin setelah pesanan tercatat.
+                  </p>
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full py-3 bg-[#211b1b] hover:bg-[#713b45] text-white text-xs font-semibold tracking-wide rounded-md transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {submitting ? 'Menyimpan Pesanan...' : 'Buat Pesanan'}
+                  </button>
+                </form>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

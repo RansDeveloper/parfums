@@ -1,0 +1,528 @@
+import { useEffect, useState } from 'react';
+import { Edit3, PackageCheck, Plus, Sparkles, Trash2 } from 'lucide-react';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { useAuth } from '../context/AuthContext';
+import { STARTER_PRODUCTS } from '../data/starterProducts';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  formatRupiah,
+  LIMITS,
+  ORDER_STATUSES,
+  sanitizeText,
+  type Order,
+  type OrderStatus,
+  type Product,
+} from '../types';
+
+interface AdminPanelProps {
+  products: Product[];
+  onShowToast: (message: string) => void;
+}
+
+export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
+  const { isAdmin } = useAuth();
+  const [activeTab, setActiveTab] = useState<'catalog' | 'orders'>('catalog');
+  const [editId, setEditId] = useState<string>('');
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState('');
+  const [price, setPrice] = useState('');
+  const [sold, setSold] = useState('0');
+  const [tag, setTag] = useState('Collection');
+  const [image, setImage] = useState('');
+  const [desc, setDesc] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [adminOrders, setAdminOrders] = useState<Order[]>([]);
+
+  useEffect(() => {
+    if (!isAdmin || activeTab !== 'orders') return;
+
+    const q = query(collection(db, 'orders'), limit(50));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Order, 'id'>),
+        }));
+        list.sort((a, b) => {
+          const tA = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+          const tB = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+          return tB - tA;
+        });
+        setAdminOrders(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'orders');
+      },
+    );
+
+    return unsubscribe;
+  }, [isAdmin, activeTab]);
+
+  if (!isAdmin) return null;
+
+  const resetForm = () => {
+    setEditId('');
+    setName('');
+    setCategory('');
+    setPrice('');
+    setSold('0');
+    setTag('Collection');
+    setImage('');
+    setDesc('');
+  };
+
+  const handleEdit = (p: Product) => {
+    setEditId(p.id);
+    setName(p.name || '');
+    setCategory(p.category || '');
+    setPrice(String(p.price ?? 0));
+    setSold(String(p.sold ?? 0));
+    setTag(p.tag || 'Collection');
+    setImage(p.image || '');
+    setDesc(p.desc || '');
+  };
+
+  const handleSaveProduct = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const cleanName = sanitizeText(name, LIMITS.MAX_NAME_LENGTH);
+    const cleanCategory = sanitizeText(category || 'Fragrance', LIMITS.MAX_CATEGORY_LENGTH);
+    const cleanPrice = Number(price);
+    const cleanSold = Math.max(0, Math.floor(Number(sold) || 0));
+    const cleanTag = sanitizeText(tag || 'Collection', LIMITS.MAX_TAG_LENGTH);
+    const cleanImage = sanitizeText(image, LIMITS.MAX_IMAGE_LENGTH);
+    const cleanDesc = sanitizeText(desc, LIMITS.MAX_DESC_LENGTH);
+
+    if (!cleanName || !Number.isFinite(cleanPrice) || cleanPrice < 0) {
+      onShowToast('Periksa nama dan harga produk.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      if (editId) {
+        const old = products.find((p) => p.id === editId);
+        const path = `products/${editId}`;
+        try {
+          await updateDoc(doc(db, 'products', editId), {
+            name: cleanName,
+            category: cleanCategory,
+            price: cleanPrice,
+            sold: cleanSold,
+            rating: Number(old?.rating ?? 5),
+            reviews: Math.max(0, Math.floor(Number(old?.reviews ?? 0))),
+            tag: cleanTag,
+            image: cleanImage,
+            desc: cleanDesc,
+            updatedAt: serverTimestamp(),
+          });
+          onShowToast('Produk berhasil diperbarui.');
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+      } else {
+        try {
+          await addDoc(collection(db, 'products'), {
+            name: cleanName,
+            category: cleanCategory,
+            price: cleanPrice,
+            sold: cleanSold,
+            rating: 5,
+            reviews: 0,
+            tag: cleanTag,
+            image: cleanImage,
+            desc: cleanDesc,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          onShowToast('Produk baru berhasil ditambahkan.');
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, 'products');
+        }
+      }
+      resetForm();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteProduct = async (productId: string) => {
+    const path = `products/${productId}`;
+    try {
+      await deleteDoc(doc(db, 'products', productId));
+      setConfirmDeleteId(null);
+      if (editId === productId) resetForm();
+      onShowToast('Produk dihapus dari katalog.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  };
+
+  const handleSeedStarterCatalog = async () => {
+    setSeeding(true);
+    try {
+      const batch = writeBatch(db);
+      STARTER_PRODUCTS.forEach((item) => {
+        const ref = doc(db, 'products', item.id);
+        batch.set(ref, {
+          name: sanitizeText(item.name, LIMITS.MAX_NAME_LENGTH),
+          category: sanitizeText(item.category, LIMITS.MAX_CATEGORY_LENGTH),
+          price: Number(item.price),
+          sold: Math.floor(item.sold),
+          rating: Number(item.rating),
+          reviews: Math.floor(item.reviews),
+          desc: sanitizeText(item.desc, LIMITS.MAX_DESC_LENGTH),
+          image: sanitizeText(item.image, LIMITS.MAX_IMAGE_LENGTH),
+          tag: sanitizeText(item.tag, LIMITS.MAX_TAG_LENGTH),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+      onShowToast('8 parfum bawaan berhasil dimuat ke Firestore.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'products');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const handleUpdateOrderStatus = async (orderId: string, newStatus: OrderStatus) => {
+    const path = `orders/${orderId}`;
+    try {
+      await updateDoc(doc(db, 'orders', orderId), {
+        status: newStatus,
+        updatedAt: serverTimestamp(),
+      });
+      onShowToast(`Status pesanan diperbarui ke "${newStatus}".`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  };
+
+  return (
+    <section
+      id="admin"
+      className="mt-16 bg-[#f2ebe3] border border-[#e6dbce] p-6 sm:p-8 space-y-6"
+    >
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] uppercase tracking-[0.18em] text-[#b58a55] font-semibold">
+            Store Management
+          </p>
+          <h2 className="font-serif text-3xl text-[#211b1b] mt-1">
+            Panel Admin Toko
+          </h2>
+          <p className="text-xs text-[#645a56] mt-1">
+            Kelola katalog parfum dan pantau pesanan pelanggan secara langsung di Cloud Firestore.
+          </p>
+        </div>
+
+        <div className="inline-flex p-1 bg-[#e8dfd5] rounded-md self-start">
+          <button
+            type="button"
+            onClick={() => setActiveTab('catalog')}
+            className={`px-4 py-2 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'catalog'
+                ? 'bg-[#fffdfa] text-[#211b1b] shadow-sm'
+                : 'text-[#645a56] hover:text-[#211b1b]'
+            }`}
+          >
+            Katalog ({products.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('orders')}
+            className={`px-4 py-2 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'orders'
+                ? 'bg-[#fffdfa] text-[#211b1b] shadow-sm'
+                : 'text-[#645a56] hover:text-[#211b1b]'
+            }`}
+          >
+            Pesanan Masuk
+          </button>
+        </div>
+      </div>
+
+      {activeTab === 'catalog' ? (
+        <div className="bg-[#fffdfa] border border-[#e6dbce] p-6 space-y-6">
+          {products.length === 0 && (
+            <div className="bg-[#f7f2ec] border border-[#e6dbce] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-[#211b1b]">
+                  Katalog Firestore masih kosong
+                </p>
+                <p className="text-xs text-[#645a56]">
+                  Isi database dengan 8 koleksi parfum awal High Parfums atau tambahkan secara manual.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={seeding}
+                onClick={() => void handleSeedStarterCatalog()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#713b45] hover:bg-[#5c2f38] text-white text-xs font-semibold rounded-md cursor-pointer shrink-0 disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{seeding ? 'Menyiapkan...' : 'Muat Katalog Awal'}</span>
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleSaveProduct} className="space-y-4">
+            <h3 className="font-serif text-xl font-semibold text-[#211b1b]">
+              {editId ? 'Edit Parfum' : 'Tambah Parfum Baru'}
+            </h3>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#5e5552]">Nama Parfum</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={LIMITS.MAX_NAME_LENGTH}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Contoh: Velvet Rose"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#5e5552]">
+                  Kategori / Jenis Aroma
+                </span>
+                <input
+                  type="text"
+                  maxLength={LIMITS.MAX_CATEGORY_LENGTH}
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  placeholder="Floral · Eau de Parfum"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#5e5552]">Harga (IDR)</span>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  placeholder="189000"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-[#5e5552]">Terjual</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={sold}
+                    onChange={(e) => setSold(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-[#5e5552]">Label</span>
+                  <input
+                    type="text"
+                    maxLength={LIMITS.MAX_TAG_LENGTH}
+                    value={tag}
+                    onChange={(e) => setTag(e.target.value)}
+                    placeholder="Best seller"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1 sm:col-span-2">
+                <span className="text-xs font-semibold text-[#5e5552]">
+                  URL Foto Produk (opsional)
+                </span>
+                <input
+                  type="text"
+                  maxLength={LIMITS.MAX_IMAGE_LENGTH}
+                  value={image}
+                  onChange={(e) => setImage(e.target.value)}
+                  placeholder="https://... atau kosongkan untuk ilustrasi botol bawaan"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                />
+              </label>
+
+              <label className="block space-y-1 sm:col-span-2">
+                <span className="text-xs font-semibold text-[#5e5552]">Deskripsi Singkat</span>
+                <textarea
+                  rows={2}
+                  maxLength={LIMITS.MAX_DESC_LENGTH}
+                  value={desc}
+                  onChange={(e) => setDesc(e.target.value)}
+                  placeholder="Deskripsikan karakter aroma parfum"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#211b1b] hover:bg-[#713b45] text-white text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>
+                  {saving
+                    ? 'Menyimpan...'
+                    : editId
+                      ? 'Simpan Perubahan'
+                      : 'Simpan Produk'}
+                </span>
+              </button>
+
+              {editId && (
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="px-4 py-2.5 bg-[#f3ebe3] text-[#713b45] text-xs font-semibold rounded-md cursor-pointer"
+                >
+                  Batal Edit
+                </button>
+              )}
+            </div>
+          </form>
+
+          <div className="pt-4 border-t border-[#eee6dc] divide-y divide-[#eee6dc]">
+            {products.map((p) => (
+              <div
+                key={p.id}
+                className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm text-[#211b1b] truncate">{p.name}</p>
+                  <p className="text-xs text-[#746962] tabular-nums">
+                    {formatRupiah(p.price)} · {p.category} · Terjual {p.sold}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleEdit(p)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#713b45] bg-[#f3ebe3] hover:bg-[#e8dcd0] rounded-md cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </button>
+
+                  {confirmDeleteId === p.id ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteProduct(p.id)}
+                        className="px-3 py-1.5 text-xs font-semibold text-white bg-[#a33] rounded-md cursor-pointer"
+                      >
+                        Konfirmasi Hapus
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2.5 py-1.5 text-xs text-[#645a56] bg-[#faf7f2] border border-[#e6dbce] rounded-md cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(p.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#a33] bg-[#f8e9e7] hover:bg-[#f2dad7] rounded-md cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="bg-[#fffdfa] border border-[#e6dbce] p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-serif text-xl font-semibold text-[#211b1b] flex items-center gap-2">
+              <PackageCheck className="w-4 h-4 text-[#b58a55]" />
+              <span>Daftar Pesanan Pelanggan</span>
+            </h3>
+            <span className="text-xs text-[#827878] tabular-nums">
+              {adminOrders.length} pesanan
+            </span>
+          </div>
+
+          {adminOrders.length === 0 ? (
+            <p className="text-xs text-[#746962]">Belum ada pesanan masuk.</p>
+          ) : (
+            <div className="divide-y divide-[#eee6dc]">
+              {adminOrders.map((order) => (
+                <div key={order.id} className="py-4 space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-[#211b1b]">
+                        {order.customerName}{' '}
+                        <span className="font-normal text-xs text-[#746962]">
+                          ({order.customerEmail})
+                        </span>
+                      </p>
+                      <p className="text-xs text-[#746962]">
+                        WA: {order.phone} · {order.courier} · {order.payment}
+                      </p>
+                      <p className="text-xs text-[#746962] mt-0.5">{order.address}</p>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-sm font-bold text-[#211b1b] tabular-nums">
+                        {formatRupiah(order.total)}
+                      </span>
+                      <select
+                        value={order.status}
+                        onChange={(e) =>
+                          void handleUpdateOrderStatus(order.id, e.target.value as OrderStatus)
+                        }
+                        className="px-3 py-1.5 text-xs bg-white border border-[#e6dbce] rounded-md font-semibold text-[#713b45]"
+                        aria-label={`Ubah status pesanan ${order.id}`}
+                      >
+                        {ORDER_STATUSES.map((status) => (
+                          <option key={status} value={status}>
+                            {status}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <p className="text-xs text-[#5e5552]">
+                    Item: {order.items.map((i) => `${i.name} ×${i.quantity}`).join(', ')}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
