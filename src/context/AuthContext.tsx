@@ -68,10 +68,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const userPath = `users/${firebaseUser.uid}`;
     const userRef = doc(db, 'users', firebaseUser.uid);
-    const displayName = sanitizeText(
-      firebaseUser.displayName || firebaseUser.email.split('@')[0] || 'Pengguna',
-      LIMITS.MAX_NAME_LENGTH,
-    );
+    const displayName =
+      sanitizeText(
+        (firebaseUser.displayName ?? '').trim() ||
+          firebaseUser.email.split('@')[0] ||
+          'Pengguna',
+        LIMITS.MAX_NAME_LENGTH,
+      ) || 'Pengguna';
     const photoURL = sanitizeText(firebaseUser.photoURL || '', 500);
     const providerId = sanitizeText(
       firebaseUser.providerData[0]?.providerId || 'google.com',
