@@ -20,6 +20,7 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   auth,
   db,
@@ -167,7 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else if (code === 'auth/unauthorized-domain') {
         const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
         setAuthError(
-          `Domain "${currentHost}" belum terdaftar di Authorized Domains Firebase Console.`,
+          `Domain "${currentHost}" belum terdaftar di Authorized Domains Firebase Console (project: ${firebaseConfig.projectId}). Tambahkan "${currentHost}" di Authentication → Settings → Authorized domains.`,
         );
       } else {
         const message = error instanceof Error ? error.message : 'Login gagal.';
