@@ -62,7 +62,7 @@ export function ProductCard({ product, onAddToCart }: ProductCardProps) {
           className="mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#211b1b] hover:bg-[#713b45] text-white text-xs font-semibold tracking-wide rounded-md transition-colors cursor-pointer whitespace-nowrap"
         >
           <Plus className="w-3.5 h-3.5 shrink-0" />
-          <span>Tambah ke Tas</span>
+          <span>Tambah ke Keranjang</span>
         </button>
       </div>
     </article>

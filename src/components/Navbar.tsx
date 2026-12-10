@@ -100,7 +100,7 @@ export function Navbar({
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#211b1b] hover:bg-[#713b45] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
           >
             <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-            <span>Tas ({cartCount})</span>
+            <span>Keranjang ({cartCount})</span>
           </button>
         </div>
       </div>

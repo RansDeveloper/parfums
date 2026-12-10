@@ -1,18 +1,40 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import {
+  CheckCircle2,
+  CreditCard,
+  ExternalLink,
+  Minus,
+  Plus,
+  RefreshCw,
+  ShoppingBag,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   COURIER_OPTIONS,
+  formatPaymentStatusLabel,
   formatRupiah,
   LIMITS,
+  MIDTRANS_PAYMENT_METHOD,
   PAYMENT_METHODS,
   sanitizeText,
   type Order,
+  type OrderStatus,
   type PaymentMethod,
+  type PaymentStatus,
   type Product,
 } from '../types';
+import {
+  createMidtransTransaction,
+  fetchMidtransConfig,
+  isAllowedMidtransRedirectUrl,
+  openMidtransSnap,
+  verifyMidtransStatus,
+  type MidtransConfigResponse,
+} from '../utils/midtrans';
 
 export interface CartEntry {
   product: Product;
@@ -27,6 +49,22 @@ interface CartCheckoutDrawerProps {
   onRemoveItem: (productId: string) => void;
   onOrderSuccess: (orderId: string) => void;
   onShowToast: (message: string) => void;
+}
+
+interface ConfirmedReceiptState {
+  orderId: string;
+  total: number;
+  courier: string;
+  payment: PaymentMethod;
+  email: string;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  midtransOrderId?: string;
+  midtransSnapToken?: string;
+  midtransRedirectUrl?: string;
+  midtransPaymentType?: string;
+  midtransTransactionId?: string;
+  gatewayError?: string;
 }
 
 export function CartCheckoutDrawer({
@@ -46,19 +84,35 @@ export function CartCheckoutDrawer({
   const [payment, setPayment] = useState<PaymentMethod>(PAYMENT_METHODS[0]);
   const [saveAddressAsDefault, setSaveAddressAsDefault] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [confirmedReceipt, setConfirmedReceipt] = useState<{
-    orderId: string;
-    total: number;
-    courier: string;
-    payment: string;
-    email: string;
-  } | null>(null);
+  const [syncingPayment, setSyncingPayment] = useState(false);
+  const [midtransConfig, setMidtransConfig] = useState<MidtransConfigResponse | null>(null);
+  const [confirmedReceipt, setConfirmedReceipt] = useState<ConfirmedReceiptState | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setCustomerName((prev) => prev || profile?.displayName || user?.displayName || '');
     setPhone((prev) => prev || profile?.phone || '');
     setAddress((prev) => prev || profile?.defaultAddress || '');
+
+    let active = true;
+    void fetchMidtransConfig()
+      .then((cfg) => {
+        if (active) setMidtransConfig(cfg);
+      })
+      .catch(() => {
+        if (active) {
+          setMidtransConfig({
+            configured: false,
+            clientKey: '',
+            isProduction: false,
+            snapJsUrl: 'https://app.sandbox.midtrans.com/snap/snap.js',
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
   }, [open, profile, user]);
 
   if (!open) return null;
@@ -71,6 +125,77 @@ export function CartCheckoutDrawer({
   );
   const shipping = items.length > 0 ? selectedCourier.cost : 0;
   const total = subtotal + shipping;
+  const isMidtransSelected = payment === MIDTRANS_PAYMENT_METHOD;
+
+  const syncVerifiedStatusToOrder = async (
+    orderId: string,
+    idToken: string,
+    midtransOrderId?: string,
+  ) => {
+    const verified = await verifyMidtransStatus(idToken, orderId, midtransOrderId);
+    const updatePayload: Record<string, unknown> = {
+      status: verified.mappedOrderStatus,
+      paymentStatus: verified.paymentStatus,
+      midtransOrderId: sanitizeText(verified.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+      midtransTransactionId: sanitizeText(
+        verified.transactionId,
+        LIMITS.MAX_MIDTRANS_ID_LENGTH,
+      ),
+      midtransPaymentType: sanitizeText(
+        verified.paymentType,
+        LIMITS.MAX_PAYMENT_TYPE_LENGTH,
+      ),
+      paidAt: sanitizeText(
+        verified.settlementTime || (verified.paymentStatus === 'paid' ? new Date().toISOString() : ''),
+        LIMITS.MAX_PAID_AT_LENGTH,
+      ),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      await updateDoc(doc(db, 'orders', orderId), updatePayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
+    }
+
+    setConfirmedReceipt((prev) =>
+      prev && prev.orderId === orderId
+        ? {
+            ...prev,
+            status: verified.mappedOrderStatus,
+            paymentStatus: verified.paymentStatus,
+            midtransOrderId: verified.midtransOrderId,
+            midtransTransactionId: verified.transactionId,
+            midtransPaymentType: verified.paymentType,
+            gatewayError: undefined,
+          }
+        : prev,
+    );
+
+    return verified;
+  };
+
+  const launchSnapPayment = async (
+    orderId: string,
+    snapToken: string,
+    midtransOrderId: string,
+    cfg: MidtransConfigResponse,
+  ) => {
+    if (!user) return;
+    const outcome = await openMidtransSnap(snapToken, cfg);
+    const idToken = await user.getIdToken();
+    const verified = await syncVerifiedStatusToOrder(orderId, idToken, midtransOrderId);
+
+    if (outcome.outcome === 'success' || verified.paymentStatus === 'paid') {
+      onShowToast('Pembayaran Midtrans berhasil dan terverifikasi.');
+    } else if (outcome.outcome === 'pending' || verified.paymentStatus === 'pending') {
+      onShowToast('Menunggu penyelesaian pembayaran di Midtrans.');
+    } else if (outcome.outcome === 'error' || verified.paymentStatus === 'failed') {
+      onShowToast('Pembayaran Midtrans gagal. Silakan coba lagi.');
+    } else {
+      onShowToast('Jendela pembayaran ditutup. Anda dapat melanjutkan bayar kapan saja.');
+    }
+  };
 
   const handlePlaceOrder = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -94,7 +219,7 @@ export function CartCheckoutDrawer({
     }
 
     if (items.length === 0) {
-      onShowToast('Tas belanja masih kosong.');
+      onShowToast('Keranjang belanja masih kosong.');
       return;
     }
 
@@ -110,6 +235,10 @@ export function CartCheckoutDrawer({
       LIMITS.MAX_COURIER_LENGTH,
     );
 
+    const initialStatus: OrderStatus = isMidtransSelected
+      ? 'Menunggu pembayaran'
+      : 'Menunggu konfirmasi';
+
     const orderPayload: Omit<Order, 'id'> = {
       customerUid: user.uid,
       customerEmail: user.email,
@@ -122,14 +251,21 @@ export function CartCheckoutDrawer({
       subtotal,
       shipping,
       total,
-      status: 'Menunggu konfirmasi',
+      status: initialStatus,
+      paymentStatus: 'unpaid',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
 
     setSubmitting(true);
     try {
-      const docRef = await addDoc(collection(db, 'orders'), orderPayload);
+      let docId = '';
+      try {
+        const docRef = await addDoc(collection(db, 'orders'), orderPayload);
+        docId = docRef.id;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, 'orders');
+      }
 
       if (saveAddressAsDefault) {
         await updateShippingProfile({
@@ -141,19 +277,135 @@ export function CartCheckoutDrawer({
         });
       }
 
-      setConfirmedReceipt({
-        orderId: docRef.id,
+      const baseReceipt: ConfirmedReceiptState = {
+        orderId: docId,
         total,
         courier: courierLabel,
         payment,
         email: user.email,
-      });
-      onOrderSuccess(docRef.id);
-      onShowToast('Pesanan berhasil dicatat ke akun Anda.');
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, 'orders');
+        status: initialStatus,
+        paymentStatus: 'unpaid',
+      };
+
+      setConfirmedReceipt(baseReceipt);
+      onOrderSuccess(docId);
+
+      if (!isMidtransSelected) {
+        onShowToast('Pesanan berhasil dicatat ke akun Anda.');
+        return;
+      }
+
+      try {
+        const cfg = midtransConfig ?? (await fetchMidtransConfig());
+        setMidtransConfig(cfg);
+        const idToken = await user.getIdToken();
+        const tx = await createMidtransTransaction(idToken, docId);
+
+        try {
+          await updateDoc(doc(db, 'orders', docId), {
+            midtransOrderId: sanitizeText(tx.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+            midtransSnapToken: sanitizeText(tx.token, LIMITS.MAX_SNAP_TOKEN_LENGTH),
+            midtransRedirectUrl: sanitizeText(tx.redirectUrl, LIMITS.MAX_REDIRECT_URL_LENGTH),
+            paymentStatus: 'pending',
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `orders/${docId}`);
+        }
+
+        setConfirmedReceipt((prev) =>
+          prev
+            ? {
+                ...prev,
+                paymentStatus: 'pending',
+                midtransOrderId: tx.midtransOrderId,
+                midtransSnapToken: tx.token,
+                midtransRedirectUrl: tx.redirectUrl,
+              }
+            : prev,
+        );
+
+        await launchSnapPayment(docId, tx.token, tx.midtransOrderId, cfg);
+      } catch (midtransError) {
+        const msg =
+          midtransError instanceof Error
+            ? midtransError.message
+            : 'Gagal menghubungkan ke Midtrans.';
+        setConfirmedReceipt((prev) =>
+          prev ? { ...prev, gatewayError: msg } : prev,
+        );
+        onShowToast(msg);
+      }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleResumePayment = async () => {
+    if (!confirmedReceipt || !user) return;
+    setSyncingPayment(true);
+    try {
+      const cfg = midtransConfig ?? (await fetchMidtransConfig());
+      setMidtransConfig(cfg);
+      const idToken = await user.getIdToken();
+
+      let snapToken = confirmedReceipt.midtransSnapToken;
+      let midtransOrderId = confirmedReceipt.midtransOrderId;
+
+      if (!snapToken || !midtransOrderId) {
+        const tx = await createMidtransTransaction(idToken, confirmedReceipt.orderId);
+        snapToken = tx.token;
+        midtransOrderId = tx.midtransOrderId;
+
+        await updateDoc(doc(db, 'orders', confirmedReceipt.orderId), {
+          midtransOrderId: sanitizeText(tx.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+          midtransSnapToken: sanitizeText(tx.token, LIMITS.MAX_SNAP_TOKEN_LENGTH),
+          midtransRedirectUrl: sanitizeText(tx.redirectUrl, LIMITS.MAX_REDIRECT_URL_LENGTH),
+          paymentStatus: 'pending',
+          updatedAt: serverTimestamp(),
+        });
+
+        setConfirmedReceipt((prev) =>
+          prev
+            ? {
+                ...prev,
+                midtransOrderId: tx.midtransOrderId,
+                midtransSnapToken: tx.token,
+                midtransRedirectUrl: tx.redirectUrl,
+                gatewayError: undefined,
+              }
+            : prev,
+        );
+      }
+
+      await launchSnapPayment(confirmedReceipt.orderId, snapToken, midtransOrderId, cfg);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Gagal membuka pembayaran Midtrans.';
+      setConfirmedReceipt((prev) => (prev ? { ...prev, gatewayError: msg } : prev));
+      onShowToast(msg);
+    } finally {
+      setSyncingPayment(false);
+    }
+  };
+
+  const handleCheckStatus = async () => {
+    if (!confirmedReceipt || !user) return;
+    setSyncingPayment(true);
+    try {
+      const idToken = await user.getIdToken();
+      const verified = await syncVerifiedStatusToOrder(
+        confirmedReceipt.orderId,
+        idToken,
+        confirmedReceipt.midtransOrderId,
+      );
+      onShowToast(
+        `Status pembayaran: ${formatPaymentStatusLabel(verified.paymentStatus)}.`,
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Gagal memeriksa status Midtrans.';
+      onShowToast(msg);
+    } finally {
+      setSyncingPayment(false);
     }
   };
 
@@ -162,14 +414,14 @@ export function CartCheckoutDrawer({
       className="fixed inset-0 z-50 flex justify-end bg-[#211b1b]/50 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
-      aria-label="Tas Belanja & Checkout"
+      aria-label="Keranjang Belanja & Checkout"
     >
       <div className="w-full max-w-xl bg-[#fffdfa] h-full overflow-y-auto border-l border-[#e6dbce] flex flex-col">
         <div className="px-6 py-5 border-b border-[#eee6dc] flex items-center justify-between sticky top-0 bg-[#fffdfa] z-10">
           <div className="flex items-center gap-2.5">
             <ShoppingBag className="w-4 h-4 text-[#713b45]" />
             <h2 className="font-serif text-2xl font-semibold text-[#211b1b]">
-              Tas Belanja & Checkout
+              Keranjang Belanja & Checkout
             </h2>
           </div>
           <button
@@ -179,7 +431,7 @@ export function CartCheckoutDrawer({
               onClose();
             }}
             className="p-2 text-[#645a56] hover:text-[#211b1b] rounded-md cursor-pointer"
-            aria-label="Tutup tas belanja"
+            aria-label="Tutup keranjang belanja"
           >
             <X className="w-5 h-5" />
           </button>
@@ -192,10 +444,12 @@ export function CartCheckoutDrawer({
                 <CheckCircle2 className="w-6 h-6 shrink-0" />
                 <div>
                   <p className="text-xs uppercase tracking-[0.16em] font-semibold">
-                    Pesanan Tercatat
+                    {confirmedReceipt.paymentStatus === 'paid'
+                      ? 'Pembayaran Terverifikasi'
+                      : 'Pesanan Tercatat'}
                   </p>
                   <h3 className="font-serif text-2xl text-[#211b1b]">
-                    Menunggu Konfirmasi Pembayaran
+                    {confirmedReceipt.status}
                   </h3>
                 </div>
               </div>
@@ -216,17 +470,86 @@ export function CartCheckoutDrawer({
                   <span className="text-[#211b1b]">{confirmedReceipt.courier}</span>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <span className="text-[#746962]">Pembayaran</span>
+                  <span className="text-[#746962]">Metode Pembayaran</span>
                   <span className="text-[#211b1b]">{confirmedReceipt.payment}</span>
                 </div>
+                <div className="flex justify-between gap-4">
+                  <span className="text-[#746962]">Status Pembayaran</span>
+                  <span className="font-semibold text-[#713b45]">
+                    {formatPaymentStatusLabel(confirmedReceipt.paymentStatus)}
+                  </span>
+                </div>
+                {confirmedReceipt.midtransPaymentType && (
+                  <div className="flex justify-between gap-4">
+                    <span className="text-[#746962]">Channel Midtrans</span>
+                    <span className="font-mono text-xs uppercase text-[#211b1b]">
+                      {confirmedReceipt.midtransPaymentType}
+                    </span>
+                  </div>
+                )}
+                {confirmedReceipt.midtransTransactionId && (
+                  <div className="flex justify-between gap-4">
+                    <span className="text-[#746962]">ID Transaksi Midtrans</span>
+                    <span className="font-mono text-xs text-[#211b1b] truncate max-w-[220px]">
+                      {confirmedReceipt.midtransTransactionId}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between gap-4 pt-2 border-t border-[#e0d5c8] text-base font-bold text-[#211b1b] tabular-nums">
                   <span>Total Pembayaran</span>
                   <span>{formatRupiah(confirmedReceipt.total)}</span>
                 </div>
               </div>
 
+              {confirmedReceipt.gatewayError && (
+                <p className="text-xs leading-relaxed text-[#8d2f2f] bg-[#fdeceb] border border-[#f2c6c2] px-3.5 py-2.5">
+                  {confirmedReceipt.gatewayError}
+                </p>
+              )}
+
+              {confirmedReceipt.payment === MIDTRANS_PAYMENT_METHOD &&
+                confirmedReceipt.status === 'Menunggu pembayaran' && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={syncingPayment}
+                        onClick={() => void handleResumePayment()}
+                        className="inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-[#713b45] hover:bg-[#5c2f38] text-white text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>{syncingPayment ? 'Memproses...' : 'Bayar via Midtrans'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={syncingPayment}
+                        onClick={() => void handleCheckStatus()}
+                        className="inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-white border border-[#e0d5c8] hover:bg-[#f3ebe3] text-[#211b1b] text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Cek Status Bayar</span>
+                      </button>
+                    </div>
+
+                    {isAllowedMidtransRedirectUrl(confirmedReceipt.midtransRedirectUrl) && (
+                      <a
+                        href={confirmedReceipt.midtransRedirectUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-[11px] font-semibold text-[#713b45] hover:underline"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Buka Halaman Pembayaran Midtrans di Tab Baru</span>
+                      </a>
+                    )}
+                  </div>
+                )}
+
               <p className="text-xs text-[#645a56] leading-relaxed">
-                Admin toko akan menghubungi nomor WhatsApp Anda untuk konfirmasi pembayaran dan resi pengiriman. Anda dapat memantau status pesanan ini di menu Akun Saya.
+                {confirmedReceipt.payment === MIDTRANS_PAYMENT_METHOD
+                  ? 'Pembayaran diverifikasi otomatis melalui Midtrans. Anda juga dapat memantau atau melanjutkan pembayaran dari menu Akun Saya.'
+                  : 'Admin toko akan menghubungi nomor WhatsApp Anda untuk konfirmasi pembayaran dan resi pengiriman. Anda dapat memantau status pesanan ini di menu Akun Saya.'}
               </p>
 
               <button
@@ -242,7 +565,7 @@ export function CartCheckoutDrawer({
             </div>
           ) : items.length === 0 ? (
             <div className="py-16 text-center space-y-3">
-              <p className="font-serif text-2xl text-[#211b1b]">Tas belanja masih kosong</p>
+              <p className="font-serif text-2xl text-[#211b1b]">Keranjang belanja masih kosong</p>
               <p className="text-sm text-[#746962]">
                 Pilih parfum dari katalog untuk mulai memesan.
               </p>
@@ -440,16 +763,34 @@ export function CartCheckoutDrawer({
                     </div>
                   </div>
 
-                  <p className="text-[11px] leading-relaxed text-[#7c5618] bg-[#fff6df] px-3.5 py-2.5 border border-[#f0dfb2]">
-                    Konfirmasi pembayaran DANA atau transfer bank dilakukan secara manual melalui WhatsApp admin setelah pesanan tercatat.
-                  </p>
+                  {isMidtransSelected ? (
+                    midtransConfig && !midtransConfig.configured ? (
+                      <p className="text-[11px] leading-relaxed text-[#8d2f2f] bg-[#fdeceb] px-3.5 py-2.5 border border-[#f2c6c2]">
+                        Kunci Midtrans (MIDTRANS_SERVER_KEY & MIDTRANS_CLIENT_KEY) belum diatur di environment server. Tambahkan kunci Midtrans di menu Secrets untuk mengaktifkan popup pembayaran Snap, atau pilih metode konfirmasi manual.
+                      </p>
+                    ) : (
+                      <p className="text-[11px] leading-relaxed text-[#355647] bg-[#eef5f1] px-3.5 py-2.5 border border-[#cfe0d7]">
+                        Pembayaran diproses aman lewat Midtrans Snap ({midtransConfig?.isProduction ? 'Production' : 'Sandbox'}): mendukung QRIS, Virtual Account BCA/BNI/BRI/Mandiri, GoPay, ShopeePay, dan Kartu Kredit.
+                      </p>
+                    )
+                  ) : (
+                    <p className="text-[11px] leading-relaxed text-[#7c5618] bg-[#fff6df] px-3.5 py-2.5 border border-[#f0dfb2]">
+                      Konfirmasi pembayaran DANA atau transfer bank dilakukan secara manual melalui WhatsApp admin setelah pesanan tercatat.
+                    </p>
+                  )}
 
                   <button
                     type="submit"
                     disabled={submitting}
                     className="w-full py-3 bg-[#211b1b] hover:bg-[#713b45] text-white text-xs font-semibold tracking-wide rounded-md transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {submitting ? 'Menyimpan Pesanan...' : 'Buat Pesanan'}
+                    {submitting
+                      ? isMidtransSelected
+                        ? 'Menyiapkan Pembayaran Midtrans...'
+                        : 'Menyimpan Pesanan...'
+                      : isMidtransSelected
+                        ? 'Buat Pesanan & Bayar via Midtrans'
+                        : 'Buat Pesanan'}
                   </button>
                 </form>
               )}

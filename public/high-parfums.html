@@ -55,7 +55,7 @@ footer{background:#211b1b;color:#e9ddd2;padding:38px 24px;text-align:center}foot
     <button class="btn btn-light" id="loginBtn">Login Google</button>
     <button class="btn btn-light" id="accountBtn" style="display:none"></button>
     <button class="btn btn-light" id="logoutBtn" style="display:none">Logout</button>
-    <button class="btn btn-dark" id="cartBtn">Tas belanja (<span id="cartCount">0</span>)</button>
+    <button class="btn btn-dark" id="cartBtn">Keranjang belanja (<span id="cartCount">0</span>)</button>
   </nav>
 </header>
 
@@ -502,7 +502,7 @@ function renderProducts() {
         <div class="desc">${escapeHTML(p.desc || "Temukan karakter aroma favoritmu.")}</div>
         <div class="price-row"><span class="price">${rupiah(p.price)}</span><span class="category">${escapeHTML(p.tag || "High Parfums")}</span></div>
         <div class="sales-meta"><span class="rating">★ ${(Number(p.rating) || 5).toFixed(1)} <span style="color:var(--muted);font-weight:400">(${Number(p.reviews) || 0} ulasan)</span></span><span class="sold">Terjual ${(Number(p.sold) || 0).toLocaleString("id-ID")}</span></div>
-        <div class="product-actions"><button class="btn btn-dark" data-add="${escapeHTML(p.id)}">＋ Tambah ke tas</button></div>
+        <div class="product-actions"><button class="btn btn-dark" data-add="${escapeHTML(p.id)}">＋ Tambah ke keranjang</button></div>
       </div>
     </article>`).join("") || "<p>Produk tidak ditemukan.</p>";
   renderManageList();
@@ -555,7 +555,7 @@ document.getElementById("courier").addEventListener("change", updateSummary);
 document.getElementById("closeCheckoutBtn").addEventListener("click", closeCheckout);
 
 document.getElementById("cartBtn").addEventListener("click", () => {
-  if (!Object.keys(cart).length) { toast("Tas belanja masih kosong"); return; }
+  if (!Object.keys(cart).length) { toast("Keranjang belanja masih kosong"); return; }
   if (!currentUser) { toast("Login Google terlebih dahulu untuk memesan."); loginWithGoogle(); return; }
   document.getElementById("checkout").classList.add("show");
   document.getElementById("checkout").scrollIntoView({ behavior: "smooth" });
@@ -568,7 +568,7 @@ document.getElementById("products").addEventListener("click", (e) => {
   const id = btn.getAttribute("data-add");
   cart[id] = (cart[id] || 0) + 1;
   updateCartCount();
-  toast("Parfum ditambahkan ke tas belanja");
+  toast("Parfum ditambahkan ke keranjang belanja");
 });
 
 document.getElementById("profileForm").addEventListener("submit", async (e) => {

@@ -48,11 +48,11 @@ export const dirtyDozenPayloads = [
     expected: 'PERMISSION_DENIED',
   },
   {
-    name: '7. Order status shortcutting (initial status Selesai)',
+    name: '7. Order status shortcutting (initial status Selesai or forged paidAt)',
     auth: { uid: 'user_1', email: 'buyer@example.com', email_verified: true },
     path: 'orders/order_shortcut',
     op: 'create',
-    payload: { status: 'Selesai' },
+    payload: { status: 'Selesai', paidAt: '2026-12-10T00:00:00Z' },
     expected: 'PERMISSION_DENIED',
   },
   {

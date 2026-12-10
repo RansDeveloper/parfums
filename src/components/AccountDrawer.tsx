@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { LogOut, Package, ShieldCheck, User as UserIcon, X } from 'lucide-react';
+import {
+  CreditCard,
+  LogOut,
+  Package,
+  RefreshCw,
+  ShieldCheck,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
 import {
   collection,
   doc,
@@ -12,7 +20,20 @@ import {
 } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { formatRupiah, LIMITS, type Order } from '../types';
+import {
+  formatPaymentStatusLabel,
+  formatRupiah,
+  LIMITS,
+  MIDTRANS_PAYMENT_METHOD,
+  sanitizeText,
+  type Order,
+} from '../types';
+import {
+  createMidtransTransaction,
+  fetchMidtransConfig,
+  openMidtransSnap,
+  verifyMidtransStatus,
+} from '../utils/midtrans';
 
 interface AccountDrawerProps {
   open: boolean;
@@ -38,6 +59,7 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
   const [savingProfile, setSavingProfile] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
   useEffect(() => {
     setDisplayName(profile?.displayName || user?.displayName || '');
@@ -108,11 +130,104 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
     try {
       await updateDoc(doc(db, 'orders', orderId), {
         status: 'Dibatalkan',
+        paymentStatus: 'cancelled',
         updatedAt: serverTimestamp(),
       });
       onShowToast('Pesanan berhasil dibatalkan.');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, orderPath);
+    }
+  };
+
+  const handleSyncMidtransOrder = async (order: Order) => {
+    if (!user) return;
+    setBusyOrderId(order.id);
+    try {
+      const idToken = await user.getIdToken();
+      const verified = await verifyMidtransStatus(idToken, order.id, order.midtransOrderId);
+      await updateDoc(doc(db, 'orders', order.id), {
+        status: verified.mappedOrderStatus,
+        paymentStatus: verified.paymentStatus,
+        midtransOrderId: sanitizeText(verified.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+        midtransTransactionId: sanitizeText(
+          verified.transactionId,
+          LIMITS.MAX_MIDTRANS_ID_LENGTH,
+        ),
+        midtransPaymentType: sanitizeText(
+          verified.paymentType,
+          LIMITS.MAX_PAYMENT_TYPE_LENGTH,
+        ),
+        paidAt: sanitizeText(
+          verified.settlementTime || (verified.paymentStatus === 'paid' ? new Date().toISOString() : ''),
+          LIMITS.MAX_PAID_AT_LENGTH,
+        ),
+        updatedAt: serverTimestamp(),
+      });
+      onShowToast(`Status pembayaran: ${formatPaymentStatusLabel(verified.paymentStatus)}.`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Gagal memeriksa status Midtrans.';
+      onShowToast(msg);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handlePayWithMidtrans = async (order: Order) => {
+    if (!user) return;
+    setBusyOrderId(order.id);
+    try {
+      const cfg = await fetchMidtransConfig();
+      const idToken = await user.getIdToken();
+
+      let snapToken = order.midtransSnapToken;
+      let midtransOrderId = order.midtransOrderId;
+
+      if (!snapToken || !midtransOrderId) {
+        const tx = await createMidtransTransaction(idToken, order.id);
+        snapToken = tx.token;
+        midtransOrderId = tx.midtransOrderId;
+
+        await updateDoc(doc(db, 'orders', order.id), {
+          midtransOrderId: sanitizeText(tx.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+          midtransSnapToken: sanitizeText(tx.token, LIMITS.MAX_SNAP_TOKEN_LENGTH),
+          midtransRedirectUrl: sanitizeText(tx.redirectUrl, LIMITS.MAX_REDIRECT_URL_LENGTH),
+          paymentStatus: 'pending',
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const outcome = await openMidtransSnap(snapToken, cfg);
+      const verified = await verifyMidtransStatus(idToken, order.id, midtransOrderId);
+
+      await updateDoc(doc(db, 'orders', order.id), {
+        status: verified.mappedOrderStatus,
+        paymentStatus: verified.paymentStatus,
+        midtransOrderId: sanitizeText(verified.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+        midtransTransactionId: sanitizeText(
+          verified.transactionId,
+          LIMITS.MAX_MIDTRANS_ID_LENGTH,
+        ),
+        midtransPaymentType: sanitizeText(
+          verified.paymentType,
+          LIMITS.MAX_PAYMENT_TYPE_LENGTH,
+        ),
+        paidAt: sanitizeText(
+          verified.settlementTime || (verified.paymentStatus === 'paid' ? new Date().toISOString() : ''),
+          LIMITS.MAX_PAID_AT_LENGTH,
+        ),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (outcome.outcome === 'success' || verified.paymentStatus === 'paid') {
+        onShowToast('Pembayaran Midtrans berhasil dan terverifikasi.');
+      } else {
+        onShowToast(`Status pembayaran: ${formatPaymentStatusLabel(verified.paymentStatus)}.`);
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Gagal membuka pembayaran Midtrans.';
+      onShowToast(msg);
+    } finally {
+      setBusyOrderId(null);
     }
   };
 
@@ -289,50 +404,92 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {orders.map((order) => (
-                      <div
-                        key={order.id}
-                        className="border border-[#eee6dc] bg-[#faf7f2] p-4 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-mono text-[#645a56] truncate">
-                            #{order.id.slice(0, 10)}
-                          </span>
-                          <span className="font-semibold text-[#713b45]">
-                            {order.status}
-                          </span>
-                        </div>
-                        <div className="text-xs text-[#211b1b] space-y-0.5">
-                          {order.items.map((item, idx) => (
-                            <div key={`${item.productId}-${idx}`} className="flex justify-between">
-                              <span>
-                                {item.name} × {item.quantity}
-                              </span>
-                              <span className="tabular-nums">
-                                {formatRupiah(item.price * item.quantity)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="pt-2 border-t border-[#e6dbce] flex items-center justify-between text-xs">
-                          <span className="text-[#645a56]">{order.payment}</span>
-                          <span className="font-bold text-[#211b1b] tabular-nums">
-                            Total: {formatRupiah(order.total)}
-                          </span>
-                        </div>
-                        {order.status === 'Menunggu konfirmasi' && (
-                          <div className="pt-1">
-                            <button
-                              type="button"
-                              onClick={() => void handleCancelOrder(order.id)}
-                              className="text-[11px] font-semibold text-[#a33] hover:underline cursor-pointer"
-                            >
-                              Batalkan Pesanan
-                            </button>
+                    {orders.map((order) => {
+                      const isMidtrans = order.payment === MIDTRANS_PAYMENT_METHOD;
+                      const isAwaitingPayment = order.status === 'Menunggu pembayaran';
+                      const canCancel =
+                        order.status === 'Menunggu pembayaran' ||
+                        order.status === 'Menunggu konfirmasi';
+                      const isBusy = busyOrderId === order.id;
+
+                      return (
+                        <div
+                          key={order.id}
+                          className="border border-[#eee6dc] bg-[#faf7f2] p-4 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-mono text-[#645a56] truncate">
+                              #{order.id.slice(0, 10)}
+                            </span>
+                            <span className="font-semibold text-[#713b45]">
+                              {order.status}
+                            </span>
                           </div>
-                        )}
-                      </div>
-                    ))}
+                          <div className="text-xs text-[#211b1b] space-y-0.5">
+                            {order.items.map((item, idx) => (
+                              <div key={`${item.productId}-${idx}`} className="flex justify-between">
+                                <span>
+                                  {item.name} × {item.quantity}
+                                </span>
+                                <span className="tabular-nums">
+                                  {formatRupiah(item.price * item.quantity)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="pt-2 border-t border-[#e6dbce] flex items-center justify-between text-xs gap-2">
+                            <span className="text-[#645a56] truncate">
+                              {order.payment}
+                              {order.paymentStatus
+                                ? ` · ${formatPaymentStatusLabel(order.paymentStatus)}`
+                                : ''}
+                              {order.midtransPaymentType
+                                ? ` (${order.midtransPaymentType.toUpperCase()})`
+                                : ''}
+                            </span>
+                            <span className="font-bold text-[#211b1b] tabular-nums shrink-0">
+                              Total: {formatRupiah(order.total)}
+                            </span>
+                          </div>
+                          {(isMidtrans || canCancel) && (
+                            <div className="pt-1 flex flex-wrap items-center gap-3">
+                              {isMidtrans && isAwaitingPayment && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handlePayWithMidtrans(order)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#713b45] hover:bg-[#5c2f38] text-white text-[11px] font-semibold rounded-md cursor-pointer disabled:opacity-50"
+                                  >
+                                    <CreditCard className="w-3 h-3" />
+                                    <span>{isBusy ? 'Memproses...' : 'Bayar Sekarang'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleSyncMidtransOrder(order)}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5e5552] hover:text-[#211b1b] cursor-pointer disabled:opacity-50"
+                                  >
+                                    <RefreshCw className="w-3 h-3" />
+                                    <span>Cek Status</span>
+                                  </button>
+                                </>
+                              )}
+                              {canCancel && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleCancelOrder(order.id)}
+                                  className="text-[11px] font-semibold text-[#a33] hover:underline cursor-pointer disabled:opacity-50"
+                                >
+                                  Batalkan Pesanan
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </section>

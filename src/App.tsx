@@ -151,7 +151,7 @@ function Storefront() {
       ...prev,
       [product.id]: (prev[product.id] ?? 0) + 1,
     }));
-    showToast(`${product.name} ditambahkan ke tas belanja.`);
+    showToast(`${product.name} ditambahkan ke keranjang belanja.`);
   };
 
   const handleUpdateQty = (productId: string, delta: number) => {

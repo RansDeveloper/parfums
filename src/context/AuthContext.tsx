@@ -162,7 +162,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else if (code === 'auth/popup-blocked') {
         setAuthError('Popup login diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.');
       } else if (code === 'auth/unauthorized-domain') {
-        setAuthError('Domain aplikasi belum terdaftar di Authorized Domains Firebase Console.');
+        const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+        setAuthError(
+          `Domain "${currentHost}" belum terdaftar di Authorized Domains Firebase Console.`,
+        );
       } else {
         const message = error instanceof Error ? error.message : 'Login gagal.';
         setAuthError(message);

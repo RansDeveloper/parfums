@@ -28,7 +28,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'rendibanjar3@gmail.com' ||
+        (request.auth.token.email is string && request.auth.token.email.lower() in ['rendibanjar4@gmail.com', 'rendibanjar3@gmail.com']) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -84,20 +84,50 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['customerUid', 'customerEmail', 'customerName', 'phone', 'address', 'courier', 'payment', 'items', 'subtotal', 'shipping', 'total', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['customerUid', 'customerEmail', 'customerName', 'phone', 'address', 'courier', 'payment', 'items', 'subtotal', 'shipping', 'total', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'customerUid',
+          'customerEmail',
+          'customerName',
+          'phone',
+          'address',
+          'courier',
+          'payment',
+          'items',
+          'subtotal',
+          'shipping',
+          'total',
+          'status',
+          'paymentStatus',
+          'midtransOrderId',
+          'midtransTransactionId',
+          'midtransPaymentType',
+          'midtransSnapToken',
+          'midtransRedirectUrl',
+          'paidAt',
+          'createdAt',
+          'updatedAt'
+        ])
         && data.customerUid is string && isValidId(data.customerUid)
         && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 254
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
         && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 30
         && data.address is string && data.address.size() >= 5 && data.address.size() <= 500
         && data.courier is string && data.courier.size() >= 2 && data.courier.size() <= 80
-        && data.payment is string && data.payment in ['DANA', 'Transfer bank (konfirmasi manual)']
+        && data.payment is string && data.payment in ['Midtrans (QRIS, VA, E-Wallet, Kartu)', 'DANA', 'Transfer bank (konfirmasi manual)']
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
         && isValidOrderItem(data.items[0])
         && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000000
         && data.shipping is number && data.shipping >= 0 && data.shipping <= 10000000
         && data.total is number && data.total == data.subtotal + data.shipping
-        && data.status is string && data.status in ['Menunggu konfirmasi', 'Diproses', 'Dikirim', 'Selesai', 'Dibatalkan']
+        && data.status is string && data.status in ['Menunggu pembayaran', 'Menunggu konfirmasi', 'Diproses', 'Dikirim', 'Selesai', 'Dibatalkan']
+        && isValidOptionalString(data, 'paymentStatus', 30)
+        && (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'pending', 'paid', 'failed', 'expired', 'cancelled', 'refunded'])
+        && isValidOptionalString(data, 'midtransOrderId', 100)
+        && isValidOptionalString(data, 'midtransTransactionId', 100)
+        && isValidOptionalString(data, 'midtransPaymentType', 64)
+        && isValidOptionalString(data, 'midtransSnapToken', 256)
+        && isValidOptionalString(data, 'midtransRedirectUrl', 500)
+        && isValidOptionalString(data, 'paidAt', 64)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -172,7 +202,13 @@ service cloud.firestore {
         && isValidOrder(incoming())
         && incoming().customerUid == request.auth.uid
         && incoming().customerEmail == request.auth.token.email
-        && incoming().status == 'Menunggu konfirmasi'
+        && (
+          (incoming().payment == 'Midtrans (QRIS, VA, E-Wallet, Kartu)' && incoming().status == 'Menunggu pembayaran') ||
+          (incoming().payment != 'Midtrans (QRIS, VA, E-Wallet, Kartu)' && incoming().status == 'Menunggu konfirmasi')
+        )
+        && (!('paymentStatus' in incoming()) || incoming().paymentStatus in ['unpaid', 'pending'])
+        && !('midtransTransactionId' in incoming())
+        && !('paidAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -182,10 +218,46 @@ service cloud.firestore {
         && incoming().customerEmail == existing().customerEmail
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && !(existing().status in ['Selesai', 'Dibatalkan'])
         && (
-          // Action: Admin updates fulfillment status
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // Action: Admin updates fulfillment status or syncs Midtrans payment state
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'paymentStatus',
+            'midtransOrderId',
+            'midtransTransactionId',
+            'midtransPaymentType',
+            'paidAt',
+            'updatedAt'
+          ])) ||
+          // Action: Customer attaches Midtrans Snap token for unpaid order
+          (existing().status == 'Menunggu pembayaran'
+            && existing().customerUid == request.auth.uid
+            && incoming().status == 'Menunggu pembayaran'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'midtransOrderId',
+              'midtransSnapToken',
+              'midtransRedirectUrl',
+              'paymentStatus',
+              'updatedAt'
+            ])) ||
+          // Action: Customer syncs verified Midtrans payment outcome while awaiting payment
+          (existing().status == 'Menunggu pembayaran'
+            && existing().customerUid == request.auth.uid
+            && incoming().status in ['Menunggu pembayaran', 'Diproses', 'Dibatalkan']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'paymentStatus',
+              'midtransOrderId',
+              'midtransTransactionId',
+              'midtransPaymentType',
+              'paidAt',
+              'updatedAt'
+            ])) ||
+          // Action: Customer cancels own pending order before processing
+          (existing().status in ['Menunggu pembayaran', 'Menunggu konfirmasi']
+            && existing().customerUid == request.auth.uid
+            && incoming().status == 'Dibatalkan'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt']))
         );
       allow delete: if isAdmin() && isValidId(orderId);
     }

@@ -1,4 +1,5 @@
-export const ADMIN_EMAIL = 'rendibanjar3@gmail.com';
+export const ADMIN_EMAIL = 'rendibanjar4@gmail.com';
+export const ADMIN_EMAILS = ['rendibanjar4@gmail.com', 'rendibanjar3@gmail.com'] as const;
 
 export const LIMITS = {
   MAX_NAME_LENGTH: 120,
@@ -10,6 +11,12 @@ export const LIMITS = {
   MAX_ADDRESS_LENGTH: 500,
   MAX_COURIER_LENGTH: 80,
   MAX_ORDER_ITEMS: 50,
+  MAX_PAYMENT_STATUS_LENGTH: 30,
+  MAX_MIDTRANS_ID_LENGTH: 100,
+  MAX_PAYMENT_TYPE_LENGTH: 64,
+  MAX_SNAP_TOKEN_LENGTH: 256,
+  MAX_REDIRECT_URL_LENGTH: 500,
+  MAX_PAID_AT_LENGTH: 64,
 } as const;
 
 export const COURIER_OPTIONS = [
@@ -20,14 +27,30 @@ export const COURIER_OPTIONS = [
   { id: 'anteraja', label: 'AnterAja', cost: 18000 },
 ] as const;
 
+export const MIDTRANS_PAYMENT_METHOD = 'Midtrans (QRIS, VA, E-Wallet, Kartu)' as const;
+
 export const PAYMENT_METHODS = [
+  MIDTRANS_PAYMENT_METHOD,
   'DANA',
   'Transfer bank (konfirmasi manual)',
 ] as const;
 
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
+export const PAYMENT_STATUSES = [
+  'unpaid',
+  'pending',
+  'paid',
+  'failed',
+  'expired',
+  'cancelled',
+  'refunded',
+] as const;
+
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
 export const ORDER_STATUSES = [
+  'Menunggu pembayaran',
   'Menunggu konfirmasi',
   'Diproses',
   'Dikirim',
@@ -88,12 +111,20 @@ export interface Order {
   shipping: number;
   total: number;
   status: OrderStatus;
+  paymentStatus?: PaymentStatus;
+  midtransOrderId?: string;
+  midtransTransactionId?: string;
+  midtransPaymentType?: string;
+  midtransSnapToken?: string;
+  midtransRedirectUrl?: string;
+  paidAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
 
 export function isAdminEmail(email?: string | null): boolean {
-  return (email ?? '').trim().toLowerCase() === ADMIN_EMAIL;
+  const normalized = (email ?? '').trim().toLowerCase();
+  return ADMIN_EMAILS.some((admin) => admin === normalized);
 }
 
 export function formatRupiah(amount: number): string {
@@ -102,4 +133,24 @@ export function formatRupiah(amount: number): string {
 
 export function sanitizeText(value: string, maxLen: number): string {
   return value.trim().slice(0, maxLen);
+}
+
+export function formatPaymentStatusLabel(status?: PaymentStatus): string {
+  switch (status) {
+    case 'paid':
+      return 'Lunas';
+    case 'pending':
+      return 'Menunggu Pembayaran';
+    case 'failed':
+      return 'Pembayaran Gagal';
+    case 'expired':
+      return 'Kedaluwarsa';
+    case 'cancelled':
+      return 'Dibatalkan';
+    case 'refunded':
+      return 'Dana Dikembalikan';
+    case 'unpaid':
+    default:
+      return 'Belum Dibayar';
+  }
 }

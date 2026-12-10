@@ -121,7 +121,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Customer fragrance order placed by an authenticated user.",
+      "description": "Customer fragrance order placed by an authenticated user with optional Midtrans Snap payment metadata.",
       "type": "object",
       "properties": {
         "customerUid": {
@@ -165,7 +165,11 @@
         "payment": {
           "type": "string",
           "description": "Selected payment method",
-          "enum": ["DANA", "Transfer bank (konfirmasi manual)"]
+          "enum": [
+            "Midtrans (QRIS, VA, E-Wallet, Kartu)",
+            "DANA",
+            "Transfer bank (konfirmasi manual)"
+          ]
         },
         "items": {
           "type": "array",
@@ -186,7 +190,58 @@
         "status": {
           "type": "string",
           "description": "Order fulfillment status",
-          "enum": ["Menunggu konfirmasi", "Diproses", "Dikirim", "Selesai", "Dibatalkan"]
+          "enum": [
+            "Menunggu pembayaran",
+            "Menunggu konfirmasi",
+            "Diproses",
+            "Dikirim",
+            "Selesai",
+            "Dibatalkan"
+          ]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "description": "Gateway payment status",
+          "enum": [
+            "unpaid",
+            "pending",
+            "paid",
+            "failed",
+            "expired",
+            "cancelled",
+            "refunded"
+          ],
+          "maxLength": 30
+        },
+        "midtransOrderId": {
+          "type": "string",
+          "description": "Unique order_id sent to Midtrans Snap",
+          "maxLength": 100
+        },
+        "midtransTransactionId": {
+          "type": "string",
+          "description": "Midtrans transaction_id returned by payment gateway",
+          "maxLength": 100
+        },
+        "midtransPaymentType": {
+          "type": "string",
+          "description": "Midtrans payment channel used by customer (e.g., qris, bank_transfer, gopay)",
+          "maxLength": 64
+        },
+        "midtransSnapToken": {
+          "type": "string",
+          "description": "Midtrans Snap token for resuming payment",
+          "maxLength": 256
+        },
+        "midtransRedirectUrl": {
+          "type": "string",
+          "description": "Midtrans hosted Snap redirect URL",
+          "maxLength": 500
+        },
+        "paidAt": {
+          "type": "string",
+          "description": "Settlement timestamp reported by Midtrans",
+          "maxLength": 64
         },
         "createdAt": {
           "type": "string",

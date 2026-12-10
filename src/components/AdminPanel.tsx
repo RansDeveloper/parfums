@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Edit3, PackageCheck, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Edit3, PackageCheck, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import {
   addDoc,
   collection,
@@ -16,14 +16,17 @@ import { useAuth } from '../context/AuthContext';
 import { STARTER_PRODUCTS } from '../data/starterProducts';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  formatPaymentStatusLabel,
   formatRupiah,
   LIMITS,
+  MIDTRANS_PAYMENT_METHOD,
   ORDER_STATUSES,
   sanitizeText,
   type Order,
   type OrderStatus,
   type Product,
 } from '../types';
+import { verifyMidtransStatus } from '../utils/midtrans';
 
 interface AdminPanelProps {
   products: Product[];
@@ -31,7 +34,7 @@ interface AdminPanelProps {
 }
 
 export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
-  const { isAdmin } = useAuth();
+  const { user, isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState<'catalog' | 'orders'>('catalog');
   const [editId, setEditId] = useState<string>('');
   const [name, setName] = useState('');
@@ -43,6 +46,7 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
   const [desc, setDesc] = useState('');
   const [saving, setSaving] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [adminOrders, setAdminOrders] = useState<Order[]>([]);
 
@@ -210,6 +214,52 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
       onShowToast(`Status pesanan diperbarui ke "${newStatus}".`);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  };
+
+  const handleSyncMidtransOrder = async (order: Order) => {
+    if (!user) return;
+    setSyncingOrderId(order.id);
+    try {
+      const idToken = await user.getIdToken();
+      const verified = await verifyMidtransStatus(idToken, order.id, order.midtransOrderId);
+      const nextStatus: OrderStatus =
+        verified.paymentStatus === 'paid' &&
+        (order.status === 'Menunggu pembayaran' || order.status === 'Menunggu konfirmasi')
+          ? 'Diproses'
+          : verified.paymentStatus === 'expired' ||
+              verified.paymentStatus === 'cancelled' ||
+              verified.paymentStatus === 'failed'
+            ? 'Dibatalkan'
+            : order.status;
+
+      await updateDoc(doc(db, 'orders', order.id), {
+        status: nextStatus,
+        paymentStatus: verified.paymentStatus,
+        midtransOrderId: sanitizeText(verified.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+        midtransTransactionId: sanitizeText(
+          verified.transactionId,
+          LIMITS.MAX_MIDTRANS_ID_LENGTH,
+        ),
+        midtransPaymentType: sanitizeText(
+          verified.paymentType,
+          LIMITS.MAX_PAYMENT_TYPE_LENGTH,
+        ),
+        paidAt: sanitizeText(
+          verified.settlementTime || (verified.paymentStatus === 'paid' ? new Date().toISOString() : ''),
+          LIMITS.MAX_PAID_AT_LENGTH,
+        ),
+        updatedAt: serverTimestamp(),
+      });
+
+      onShowToast(
+        `Midtrans disinkronkan: ${formatPaymentStatusLabel(verified.paymentStatus)}.`,
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Gagal menyinkronkan Midtrans.';
+      onShowToast(msg);
+    } finally {
+      setSyncingOrderId(null);
     }
   };
 
@@ -491,13 +541,37 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
                       <p className="text-xs text-[#746962]">
                         WA: {order.phone} · {order.courier} · {order.payment}
                       </p>
+                      {(order.paymentStatus || order.midtransPaymentType || order.midtransTransactionId) && (
+                        <p className="text-[11px] text-[#713b45] font-medium mt-0.5">
+                          Bayar: {formatPaymentStatusLabel(order.paymentStatus)}
+                          {order.midtransPaymentType
+                            ? ` · ${order.midtransPaymentType.toUpperCase()}`
+                            : ''}
+                          {order.midtransTransactionId
+                            ? ` · Tx ${order.midtransTransactionId}`
+                            : ''}
+                        </p>
+                      )}
                       <p className="text-xs text-[#746962] mt-0.5">{order.address}</p>
                     </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                       <span className="text-sm font-bold text-[#211b1b] tabular-nums">
                         {formatRupiah(order.total)}
                       </span>
+                      {order.payment === MIDTRANS_PAYMENT_METHOD && (
+                        <button
+                          type="button"
+                          disabled={syncingOrderId === order.id}
+                          onClick={() => void handleSyncMidtransOrder(order)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#713b45] bg-[#f3ebe3] hover:bg-[#e8dcd0] rounded-md cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>
+                            {syncingOrderId === order.id ? 'Cek...' : 'Cek Midtrans'}
+                          </span>
+                        </button>
+                      )}
                       <select
                         value={order.status}
                         onChange={(e) =>

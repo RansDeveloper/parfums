@@ -1,12 +1,12 @@
 {
-  "projectId": "high-parfum",
-  "appId": "1:29813891667:web:6515601b95c429135c5ca6",
-  "apiKey": "AIzaSyDwgsf4dHNhAyLpI79M8MhHwtYilWXkSco",
-  "authDomain": "high-parfum.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-bc0103d9-5388-4cf1-a722-f52944a16d2d",
-  "storageBucket": "high-parfum.firebasestorage.app",
-  "messagingSenderId": "29813891667",
+  "projectId": "cogent-empire-88spf",
+  "appId": "1:1023582584645:web:9810c8f6392b5774ab882c",
+  "apiKey": "AIzaSyCiDBqeA7JwNjy71ZXL6l6yPpgKmq402ag",
+  "authDomain": "cogent-empire-88spf.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-highparfums-1cdc6108-7cf8-4fa6-8bb0-e8b397e206af",
+  "storageBucket": "cogent-empire-88spf.firebasestorage.app",
+  "messagingSenderId": "1023582584645",
   "measurementId": "",
-  "oAuthClientId": "29813891667-r56a72igqqjb6mmd45pdc09hp4ond6uk.apps.googleusercontent.com",
+  "oAuthClientId": "1023582584645-rm67693c7cqijkln2540q01m0p7s354i.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }
