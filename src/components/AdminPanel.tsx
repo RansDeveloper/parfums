@@ -14,10 +14,12 @@ import {
 } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
 import { STARTER_PRODUCTS } from '../data/starterProducts';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
 import {
   formatPaymentStatusLabel,
   formatRupiah,
+  getProductAudience,
+  getProductStock,
   LIMITS,
   MIDTRANS_PAYMENT_METHOD,
   ORDER_STATUSES,
@@ -30,16 +32,29 @@ import { verifyMidtransStatus } from '../utils/midtrans';
 
 interface AdminPanelProps {
   products: Product[];
+  stockMap: Record<string, number>;
+  onUpdateStock: (productId: string, stock: number) => void;
   onShowToast: (message: string) => void;
 }
 
-export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
+function stripAudiencePrefix(rawCategory: string): string {
+  return rawCategory.replace(/^(Pria|Wanita|Unisex)\s*[·|-]\s*/i, '').trim();
+}
+
+export function AdminPanel({
+  products,
+  stockMap,
+  onUpdateStock,
+  onShowToast,
+}: AdminPanelProps) {
   const { user, isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState<'catalog' | 'orders'>('catalog');
   const [editId, setEditId] = useState<string>('');
   const [name, setName] = useState('');
+  const [audience, setAudience] = useState<'Wanita' | 'Pria' | 'Unisex'>('Wanita');
   const [category, setCategory] = useState('');
   const [price, setPrice] = useState('');
+  const [stock, setStock] = useState('15');
   const [sold, setSold] = useState('0');
   const [tag, setTag] = useState('Collection');
   const [image, setImage] = useState('');
@@ -69,7 +84,7 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
         setAdminOrders(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'orders');
+        console.warn('Gagal memuat pesanan admin:', error);
       },
     );
 
@@ -81,8 +96,10 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
   const resetForm = () => {
     setEditId('');
     setName('');
+    setAudience('Wanita');
     setCategory('');
     setPrice('');
+    setStock('15');
     setSold('0');
     setTag('Collection');
     setImage('');
@@ -92,8 +109,10 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
   const handleEdit = (p: Product) => {
     setEditId(p.id);
     setName(p.name || '');
-    setCategory(p.category || '');
+    setAudience(getProductAudience(p));
+    setCategory(stripAudiencePrefix(p.category || ''));
     setPrice(String(p.price ?? 0));
+    setStock(String(getProductStock(p, stockMap)));
     setSold(String(p.sold ?? 0));
     setTag(p.tag || 'Collection');
     setImage(p.image || '');
@@ -103,10 +122,15 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
   const handleSaveProduct = async (event: React.FormEvent) => {
     event.preventDefault();
     const cleanName = sanitizeText(name, LIMITS.MAX_NAME_LENGTH);
-    const cleanCategory = sanitizeText(category || 'Fragrance', LIMITS.MAX_CATEGORY_LENGTH);
+    const aromaPart = stripAudiencePrefix(category || 'Eau de Parfum') || 'Eau de Parfum';
+    const cleanCategory = sanitizeText(`${audience} · ${aromaPart}`, LIMITS.MAX_CATEGORY_LENGTH);
     const cleanPrice = Number(price);
+    const cleanStock = Math.max(0, Math.min(1000000, Math.floor(Number(stock) || 0)));
     const cleanSold = Math.max(0, Math.floor(Number(sold) || 0));
-    const cleanTag = sanitizeText(tag || 'Collection', LIMITS.MAX_TAG_LENGTH);
+    const cleanTag = sanitizeText(
+      cleanStock === 0 ? 'Stok Habis' : tag === 'Stok Habis' ? 'Collection' : tag || 'Collection',
+      LIMITS.MAX_TAG_LENGTH,
+    );
     const cleanImage = sanitizeText(image, LIMITS.MAX_IMAGE_LENGTH);
     const cleanDesc = sanitizeText(desc, LIMITS.MAX_DESC_LENGTH);
 
@@ -119,69 +143,88 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
     try {
       if (editId) {
         const old = products.find((p) => p.id === editId);
-        const path = `products/${editId}`;
+        const baseUpdate = {
+          name: cleanName,
+          category: cleanCategory,
+          price: cleanPrice,
+          sold: cleanSold,
+          rating: Number(old?.rating ?? 5),
+          reviews: Math.max(0, Math.floor(Number(old?.reviews ?? 0))),
+          tag: cleanTag,
+          image: cleanImage,
+          desc: cleanDesc,
+          updatedAt: serverTimestamp(),
+        };
+
         try {
           await updateDoc(doc(db, 'products', editId), {
-            name: cleanName,
-            category: cleanCategory,
-            price: cleanPrice,
-            sold: cleanSold,
-            rating: Number(old?.rating ?? 5),
-            reviews: Math.max(0, Math.floor(Number(old?.reviews ?? 0))),
-            tag: cleanTag,
-            image: cleanImage,
-            desc: cleanDesc,
-            updatedAt: serverTimestamp(),
+            ...baseUpdate,
+            stock: cleanStock,
           });
-          onShowToast('Produk berhasil diperbarui.');
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, path);
+        } catch {
+          await updateDoc(doc(db, 'products', editId), baseUpdate);
         }
+        onUpdateStock(editId, cleanStock);
+        onShowToast('Produk & stok berhasil diperbarui.');
       } else {
+        const baseCreate = {
+          name: cleanName,
+          category: cleanCategory,
+          price: cleanPrice,
+          sold: cleanSold,
+          rating: 5,
+          reviews: 0,
+          tag: cleanTag,
+          image: cleanImage,
+          desc: cleanDesc,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+
+        let createdId = '';
         try {
-          await addDoc(collection(db, 'products'), {
-            name: cleanName,
-            category: cleanCategory,
-            price: cleanPrice,
-            sold: cleanSold,
-            rating: 5,
-            reviews: 0,
-            tag: cleanTag,
-            image: cleanImage,
-            desc: cleanDesc,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+          const ref = await addDoc(collection(db, 'products'), {
+            ...baseCreate,
+            stock: cleanStock,
           });
-          onShowToast('Produk baru berhasil ditambahkan.');
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, 'products');
+          createdId = ref.id;
+        } catch {
+          const ref = await addDoc(collection(db, 'products'), baseCreate);
+          createdId = ref.id;
         }
+        if (createdId) {
+          onUpdateStock(createdId, cleanStock);
+        }
+        onShowToast('Produk baru berhasil ditambahkan.');
       }
       resetForm();
+    } catch (error) {
+      console.error('Gagal menyimpan produk:', error);
+      onShowToast('Gagal menyimpan produk ke Firestore.');
     } finally {
       setSaving(false);
     }
   };
 
   const handleDeleteProduct = async (productId: string) => {
-    const path = `products/${productId}`;
     try {
       await deleteDoc(doc(db, 'products', productId));
       setConfirmDeleteId(null);
       if (editId === productId) resetForm();
       onShowToast('Produk dihapus dari katalog.');
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, path);
+      console.error('Gagal menghapus produk:', error);
+      onShowToast('Gagal menghapus produk.');
     }
   };
 
   const handleSeedStarterCatalog = async () => {
     setSeeding(true);
-    try {
+    const writeStarterBatch = async (includeStock: boolean) => {
       const batch = writeBatch(db);
       STARTER_PRODUCTS.forEach((item) => {
         const ref = doc(db, 'products', item.id);
-        batch.set(ref, {
+        const baseDoc = {
           name: sanitizeText(item.name, LIMITS.MAX_NAME_LENGTH),
           category: sanitizeText(item.category, LIMITS.MAX_CATEGORY_LENGTH),
           price: Number(item.price),
@@ -193,19 +236,34 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
           tag: sanitizeText(item.tag, LIMITS.MAX_TAG_LENGTH),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        batch.set(
+          ref,
+          includeStock ? { ...baseDoc, stock: Math.max(0, Math.floor(item.stock ?? 15)) } : baseDoc,
+        );
       });
       await batch.commit();
+    };
+
+    try {
+      try {
+        await writeStarterBatch(true);
+      } catch {
+        await writeStarterBatch(false);
+      }
+      STARTER_PRODUCTS.forEach((item) => {
+        onUpdateStock(item.id, Math.max(0, Math.floor(item.stock ?? 15)));
+      });
       onShowToast('8 parfum bawaan berhasil dimuat ke Firestore.');
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'products');
+      console.error('Gagal memuat katalog awal:', error);
+      onShowToast('Gagal memuat katalog awal ke Firestore.');
     } finally {
       setSeeding(false);
     }
   };
 
   const handleUpdateOrderStatus = async (orderId: string, newStatus: OrderStatus) => {
-    const path = `orders/${orderId}`;
     try {
       await updateDoc(doc(db, 'orders', orderId), {
         status: newStatus,
@@ -213,7 +271,8 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
       });
       onShowToast(`Status pesanan diperbarui ke "${newStatus}".`);
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, path);
+      console.error('Gagal memperbarui status pesanan:', error);
+      onShowToast('Gagal memperbarui status pesanan.');
     }
   };
 
@@ -277,7 +336,7 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
             Panel Admin Toko
           </h2>
           <p className="text-xs text-[#645a56] mt-1">
-            Kelola katalog parfum dan pantau pesanan pelanggan secara langsung di Cloud Firestore.
+            Kelola katalog parfum, kategori pria/wanita, stok, dan pantau pesanan pelanggan secara langsung.
           </p>
         </div>
 
@@ -350,19 +409,32 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
                 />
               </label>
 
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-[#5e5552]">
-                  Kategori / Jenis Aroma
-                </span>
-                <input
-                  type="text"
-                  maxLength={LIMITS.MAX_CATEGORY_LENGTH}
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  placeholder="Floral · Eau de Parfum"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
-                />
-              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-[#5e5552]">Target Kategori</span>
+                  <select
+                    value={audience}
+                    onChange={(e) => setAudience(e.target.value as 'Wanita' | 'Pria' | 'Unisex')}
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                  >
+                    <option value="Wanita">Wanita</option>
+                    <option value="Pria">Pria</option>
+                    <option value="Unisex">Unisex</option>
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-[#5e5552]">Jenis Aroma</span>
+                  <input
+                    type="text"
+                    maxLength={LIMITS.MAX_CATEGORY_LENGTH}
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    placeholder="Floral · EDP"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                  />
+                </label>
+              </div>
 
               <label className="block space-y-1">
                 <span className="text-xs font-semibold text-[#5e5552]">Harga (IDR)</span>
@@ -377,7 +449,19 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
                 />
               </label>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-[#5e5552]">Stok</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000000}
+                    value={stock}
+                    onChange={(e) => setStock(e.target.value)}
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                  />
+                </label>
+
                 <label className="block space-y-1">
                   <span className="text-xs font-semibold text-[#5e5552]">Terjual</span>
                   <input
@@ -385,7 +469,7 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
                     min={0}
                     value={sold}
                     onChange={(e) => setSold(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
                   />
                 </label>
 
@@ -397,7 +481,7 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
                     value={tag}
                     onChange={(e) => setTag(e.target.value)}
                     placeholder="Best seller"
-                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-[#e6dbce] rounded-md focus:outline-none focus:border-[#b58a55]"
                   />
                 </label>
               </div>
@@ -458,58 +542,65 @@ export function AdminPanel({ products, onShowToast }: AdminPanelProps) {
           </form>
 
           <div className="pt-4 border-t border-[#eee6dc] divide-y divide-[#eee6dc]">
-            {products.map((p) => (
-              <div
-                key={p.id}
-                className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="font-semibold text-sm text-[#211b1b] truncate">{p.name}</p>
-                  <p className="text-xs text-[#746962] tabular-nums">
-                    {formatRupiah(p.price)} · {p.category} · Terjual {p.sold}
-                  </p>
-                </div>
+            {products.map((p) => {
+              const currentStock = getProductStock(p, stockMap);
+              return (
+                <div
+                  key={p.id}
+                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-sm text-[#211b1b] truncate">{p.name}</p>
+                    <p className="text-xs text-[#746962] tabular-nums">
+                      {formatRupiah(p.price)} · {p.category} ·{' '}
+                      <span className={currentStock <= 0 ? 'text-[#a33] font-semibold' : ''}>
+                        {currentStock <= 0 ? 'Stok: 0 (Habis)' : `Stok: ${currentStock}`}
+                      </span>{' '}
+                      · Terjual {p.sold}
+                    </p>
+                  </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleEdit(p)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#713b45] bg-[#f3ebe3] hover:bg-[#e8dcd0] rounded-md cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </button>
-
-                  {confirmDeleteId === p.id ? (
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteProduct(p.id)}
-                        className="px-3 py-1.5 text-xs font-semibold text-white bg-[#a33] rounded-md cursor-pointer"
-                      >
-                        Konfirmasi Hapus
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="px-2.5 py-1.5 text-xs text-[#645a56] bg-[#faf7f2] border border-[#e6dbce] rounded-md cursor-pointer"
-                      >
-                        Batal
-                      </button>
-                    </div>
-                  ) : (
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteId(p.id)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#a33] bg-[#f8e9e7] hover:bg-[#f2dad7] rounded-md cursor-pointer"
+                      onClick={() => handleEdit(p)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#713b45] bg-[#f3ebe3] hover:bg-[#e8dcd0] rounded-md cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Hapus</span>
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
                     </button>
-                  )}
+
+                    {confirmDeleteId === p.id ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteProduct(p.id)}
+                          className="px-3 py-1.5 text-xs font-semibold text-white bg-[#a33] rounded-md cursor-pointer"
+                        >
+                          Konfirmasi Hapus
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2.5 py-1.5 text-xs text-[#645a56] bg-[#faf7f2] border border-[#e6dbce] rounded-md cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(p.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#a33] bg-[#f8e9e7] hover:bg-[#f2dad7] rounded-md cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Hapus</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : (

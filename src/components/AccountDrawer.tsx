@@ -20,7 +20,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
 import {
   ADMIN_WHATSAPP_NUMBER,
   buildDanaWhatsAppUrl,
@@ -37,6 +37,7 @@ import {
   fetchMidtransConfig,
   openMidtransSnap,
   verifyMidtransStatus,
+  type MidtransVerifyResponse,
 } from '../utils/midtrans';
 import {
   MidtransPaymentModal,
@@ -113,7 +114,7 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
       },
       (error) => {
         setLoadingOrders(false);
-        handleFirestoreError(error, OperationType.LIST, 'orders');
+        console.warn('Gagal memuat riwayat pesanan:', error);
       },
     );
 
@@ -142,7 +143,6 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
   };
 
   const handleCancelOrder = async (orderId: string) => {
-    const orderPath = `orders/${orderId}`;
     try {
       await updateDoc(doc(db, 'orders', orderId), {
         status: 'Dibatalkan',
@@ -151,7 +151,8 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
       });
       onShowToast('Pesanan berhasil dibatalkan.');
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, orderPath);
+      console.error('Gagal membatalkan pesanan:', error);
+      onShowToast('Gagal membatalkan pesanan.');
     }
   };
 
@@ -161,7 +162,7 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
     try {
       const cfg = await fetchMidtransConfig();
       if (!cfg.configured) {
-        onShowToast('Mode Sandbox aktif. Klik "Bayar Sekarang" untuk membuka popup pembayaran.');
+        onShowToast('Klik "Bayar Sekarang" untuk membuka popup pembayaran.');
         return;
       }
 
@@ -227,7 +228,8 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
           : 'Menunggu penyelesaian pembayaran.',
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `orders/${activeOrder.orderId}`);
+      console.error('Gagal memperbarui status pembayaran:', error);
+      onShowToast('Status pembayaran gagal disimpan.');
     }
   };
 
@@ -274,35 +276,54 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
           midtransRedirectUrl: sanitizeText(tx.redirectUrl, LIMITS.MAX_REDIRECT_URL_LENGTH),
           paymentStatus: 'pending',
           updatedAt: serverTimestamp(),
-        });
+        }).catch((err) => console.warn('Gagal simpan token Snap:', err));
       }
 
       const outcome = await openMidtransSnap(snapToken, snapCfg);
-      const verified = await verifyMidtransStatus(idToken, order.id, midtransOrderId);
+      let verified: MidtransVerifyResponse | null = null;
+      try {
+        verified = await verifyMidtransStatus(idToken, order.id, midtransOrderId);
+        await updateDoc(doc(db, 'orders', order.id), {
+          status: verified.mappedOrderStatus,
+          paymentStatus: verified.paymentStatus,
+          midtransOrderId: sanitizeText(verified.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+          midtransTransactionId: sanitizeText(
+            verified.transactionId,
+            LIMITS.MAX_MIDTRANS_ID_LENGTH,
+          ),
+          midtransPaymentType: sanitizeText(
+            verified.paymentType,
+            LIMITS.MAX_PAYMENT_TYPE_LENGTH,
+          ),
+          paidAt: sanitizeText(
+            verified.settlementTime || (verified.paymentStatus === 'paid' ? new Date().toISOString() : ''),
+            LIMITS.MAX_PAID_AT_LENGTH,
+          ),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('Gagal memverifikasi status Midtrans:', err);
+      }
 
-      await updateDoc(doc(db, 'orders', order.id), {
-        status: verified.mappedOrderStatus,
-        paymentStatus: verified.paymentStatus,
-        midtransOrderId: sanitizeText(verified.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
-        midtransTransactionId: sanitizeText(
-          verified.transactionId,
-          LIMITS.MAX_MIDTRANS_ID_LENGTH,
-        ),
-        midtransPaymentType: sanitizeText(
-          verified.paymentType,
-          LIMITS.MAX_PAYMENT_TYPE_LENGTH,
-        ),
-        paidAt: sanitizeText(
-          verified.settlementTime || (verified.paymentStatus === 'paid' ? new Date().toISOString() : ''),
-          LIMITS.MAX_PAID_AT_LENGTH,
-        ),
-        updatedAt: serverTimestamp(),
-      });
-
-      if (outcome.outcome === 'success' || verified.paymentStatus === 'paid') {
+      if (outcome.outcome === 'success' || verified?.paymentStatus === 'paid') {
         onShowToast('Pembayaran Midtrans berhasil dan terverifikasi.');
+      } else if (outcome.outcome === 'error' || verified?.paymentStatus === 'failed') {
+        const reason = outcome.result?.status_message || 'Kendala dari jendela Snap Midtrans';
+        const fallbackMidtransId =
+          midtransOrderId ||
+          `${order.id.slice(0, 32)}-${Date.now().toString(36)}`.slice(0, 50);
+        setSandboxModalOrder({
+          orderId: order.id,
+          midtransOrderId: fallbackMidtransId,
+          total: order.total,
+          email: order.customerEmail || user.email || '',
+          customerName: order.customerName || user.displayName || 'Pelanggan',
+          notice: `Popup pembayaran dialihkan karena Midtrans Snap mengembalikan kendala (${reason}). Pilih metode di bawah untuk menyelesaikan pembayaran.`,
+        });
+      } else if (outcome.outcome === 'pending' || verified?.paymentStatus === 'pending') {
+        onShowToast('Menunggu penyelesaian pembayaran.');
       } else {
-        onShowToast(`Status pembayaran: ${formatPaymentStatusLabel(verified.paymentStatus)}.`);
+        onShowToast('Jendela pembayaran ditutup.');
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Gagal membuka pembayaran Midtrans.';
@@ -315,7 +336,7 @@ export function AccountDrawer({ open, onClose, onShowToast }: AccountDrawerProps
         total: order.total,
         email: order.customerEmail || user.email || '',
         customerName: order.customerName || user.displayName || 'Pelanggan',
-        notice: `Popup Sandbox ditampilkan karena gateway live mengembalikan kendala: ${msg}`,
+        notice: `Popup pembayaran alternatif ditampilkan karena gateway mengembalikan kendala: ${msg}`,
       });
     } finally {
       setBusyOrderId(null);

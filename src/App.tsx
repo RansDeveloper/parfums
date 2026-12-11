@@ -9,6 +9,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -21,10 +22,77 @@ import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { HERO_IMAGE_PATH, STARTER_PRODUCTS } from './data/starterProducts';
-import { db, handleFirestoreError, OperationType } from './firebase';
-import { LIMITS, sanitizeText, type Product, type SortOption } from './types';
+import { db } from './firebase';
+import {
+  getProductStock,
+  LIMITS,
+  matchesCategoryFilter,
+  sanitizeText,
+  type OrderItem,
+  type Product,
+  type SortOption,
+} from './types';
 
-const CATEGORY_FILTERS = ['Semua', 'Floral', 'Woody', 'Fresh', 'Oriental', 'Favorit'] as const;
+const CATEGORY_FILTERS = [
+  'Semua',
+  'Pria',
+  'Wanita',
+  'Floral',
+  'Woody',
+  'Fresh',
+  'Oriental',
+  'Favorit',
+] as const;
+
+const FAVORITES_STORAGE_KEY = 'high_parfums_favorites_v1';
+const STOCK_STORAGE_KEY = 'high_parfums_stock_v1';
+
+function readStoredFavorites(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((id): id is string => typeof id === 'string'))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function writeStoredFavorites(ids: Set<string>) {
+  try {
+    window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readStoredStockOverrides(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(STOCK_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [key, val] of Object.entries(parsed)) {
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        out[key] = Math.max(0, Math.floor(val));
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredStockOverrides(map: Record<string, number>) {
+  try {
+    window.localStorage.setItem(STOCK_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function Storefront() {
   const { user, profile, authReady, isAdmin, authLoading, authError, loginWithGoogle, clearAuthError } =
@@ -39,14 +107,18 @@ function Storefront() {
   const [cartOpen, setCartOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => readStoredFavorites());
   const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [stockOverrides, setStockOverrides] = useState<Record<string, number>>(() =>
+    readStoredStockOverrides(),
+  );
   const [showPromoBanner, setShowPromoBanner] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const autoSeededRef = useRef(false);
+  const syncedFavoritesUidRef = useRef<string | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -79,30 +151,41 @@ function Storefront() {
 
         if (snapshot.empty && isAdmin && !autoSeededRef.current) {
           autoSeededRef.current = true;
-          const batch = writeBatch(db);
-          STARTER_PRODUCTS.forEach((item) => {
-            batch.set(doc(db, 'products', item.id), {
-              name: sanitizeText(item.name, LIMITS.MAX_NAME_LENGTH),
-              category: sanitizeText(item.category, LIMITS.MAX_CATEGORY_LENGTH),
-              price: Number(item.price),
-              sold: Math.floor(item.sold),
-              rating: Number(item.rating),
-              reviews: Math.floor(item.reviews),
-              desc: sanitizeText(item.desc, LIMITS.MAX_DESC_LENGTH),
-              image: sanitizeText(item.image, LIMITS.MAX_IMAGE_LENGTH),
-              tag: sanitizeText(item.tag, LIMITS.MAX_TAG_LENGTH),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+          const seedBatch = async (includeStock: boolean) => {
+            const batch = writeBatch(db);
+            STARTER_PRODUCTS.forEach((item) => {
+              const baseDoc = {
+                name: sanitizeText(item.name, LIMITS.MAX_NAME_LENGTH),
+                category: sanitizeText(item.category, LIMITS.MAX_CATEGORY_LENGTH),
+                price: Number(item.price),
+                sold: Math.floor(item.sold),
+                rating: Number(item.rating),
+                reviews: Math.floor(item.reviews),
+                desc: sanitizeText(item.desc, LIMITS.MAX_DESC_LENGTH),
+                image: sanitizeText(item.image, LIMITS.MAX_IMAGE_LENGTH),
+                tag: sanitizeText(item.tag, LIMITS.MAX_TAG_LENGTH),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              };
+              batch.set(
+                doc(db, 'products', item.id),
+                includeStock
+                  ? { ...baseDoc, stock: Math.max(0, Math.floor(item.stock ?? 15)) }
+                  : baseDoc,
+              );
             });
-          });
-          void batch.commit().catch((err) => {
-            handleFirestoreError(err, OperationType.WRITE, 'products');
-          });
+            await batch.commit();
+          };
+          void seedBatch(true).catch(() =>
+            seedBatch(false).catch((err) => {
+              console.warn('Auto-seed produk gagal:', err);
+            }),
+          );
         }
       },
       (error) => {
         setProductsLoaded(true);
-        handleFirestoreError(error, OperationType.LIST, 'products');
+        console.warn('Gagal memuat katalog Firestore, menggunakan katalog bawaan:', error);
       },
     );
 
@@ -111,11 +194,10 @@ function Storefront() {
 
   useEffect(() => {
     if (!authReady || !user) {
-      setFavoriteIds(new Set());
+      syncedFavoritesUidRef.current = null;
       return;
     }
 
-    const favoritesPath = `users/${user.uid}/favorites`;
     const q = query(
       collection(db, 'users', user.uid, 'favorites'),
       where('userId', '==', user.uid),
@@ -124,10 +206,19 @@ function Storefront() {
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        setFavoriteIds(new Set(snapshot.docs.map((d) => d.id)));
+        if (syncedFavoritesUidRef.current === user.uid) return;
+        syncedFavoritesUidRef.current = user.uid;
+        if (!snapshot.empty) {
+          setFavoriteIds((prev) => {
+            const next = new Set(prev);
+            snapshot.docs.forEach((d) => next.add(d.id));
+            writeStoredFavorites(next);
+            return next;
+          });
+        }
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, favoritesPath);
+        console.warn('Sinkronisasi favorit Firestore dilewati:', error);
       },
     );
 
@@ -147,11 +238,9 @@ function Storefront() {
         !q ||
         `${p.name} ${p.category} ${p.desc}`.toLowerCase().includes(q);
       const matchesCategory =
-        categoryFilter === 'Semua'
-          ? true
-          : categoryFilter === 'Favorit'
-            ? favoriteIds.has(p.id)
-            : p.category.toLowerCase().includes(categoryFilter.toLowerCase());
+        categoryFilter === 'Favorit'
+          ? favoriteIds.has(p.id)
+          : matchesCategoryFilter(p, categoryFilter);
       return matchesSearch && matchesCategory;
     });
 
@@ -181,71 +270,117 @@ function Storefront() {
     [cart],
   );
 
+  const handleUpdateStockOverride = useCallback((productId: string, nextStock: number) => {
+    const clean = Math.max(0, Math.floor(nextStock));
+    setStockOverrides((prev) => {
+      const next = { ...prev, [productId]: clean };
+      writeStoredStockOverrides(next);
+      return next;
+    });
+  }, []);
+
+  const handleSelectNavbarCategory = useCallback(
+    (category: 'Semua' | 'Pria' | 'Wanita') => {
+      setCategoryFilter(category);
+      const el = document.getElementById('produk');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    [],
+  );
+
   const handleAddToCart = (product: Product, quantity = 1) => {
-    const safeQty = Math.max(1, Math.min(99, Math.floor(quantity)));
+    const availableStock = getProductStock(product, stockOverrides);
+    if (availableStock <= 0) {
+      showToast(`Maaf, stok ${product.name} sedang habis (0) sehingga tidak dapat dipesan.`);
+      return;
+    }
+
+    const currentQty = cart[product.id] ?? 0;
+    if (currentQty >= availableStock) {
+      showToast(`Jumlah di keranjang sudah mencapai batas stok (${availableStock} botol).`);
+      return;
+    }
+
+    const safeQty = Math.max(1, Math.min(availableStock, Math.floor(quantity)));
+    const nextQty = Math.min(availableStock, currentQty + safeQty);
     setCart((prev) => ({
       ...prev,
-      [product.id]: Math.min(99, (prev[product.id] ?? 0) + safeQty),
+      [product.id]: nextQty,
     }));
-    showToast(`${product.name} (${safeQty}) ditambahkan ke keranjang belanja.`);
+    showToast(`${product.name} (${nextQty - currentQty}) ditambahkan ke keranjang belanja.`);
   };
 
   const handleOrderNow = (product: Product, quantity = 1) => {
-    const safeQty = Math.max(1, Math.min(99, Math.floor(quantity)));
+    const availableStock = getProductStock(product, stockOverrides);
+    if (availableStock <= 0) {
+      showToast(`Maaf, stok ${product.name} sedang habis (0) sehingga tidak dapat dipesan.`);
+      return;
+    }
+
+    const currentQty = cart[product.id] ?? 0;
+    const safeQty = Math.max(1, Math.min(availableStock, Math.floor(quantity)));
+    const nextQty = Math.min(availableStock, currentQty + safeQty);
     setCart((prev) => ({
       ...prev,
-      [product.id]: Math.min(99, (prev[product.id] ?? 0) + safeQty),
+      [product.id]: nextQty,
     }));
     setSelectedProduct(null);
     setCartOpen(true);
   };
 
   const handleToggleFavorite = async (product: Product) => {
-    if (!user) {
-      showToast('Masuk dengan Google terlebih dahulu untuk menyimpan favorit.');
-      await loginWithGoogle();
-      return;
-    }
-    if (!user.emailVerified) {
-      showToast('Email akun Firebase Anda belum terverifikasi.');
-      return;
-    }
-
-    const favPath = `users/${user.uid}/favorites/${product.id}`;
-    const favRef = doc(db, 'users', user.uid, 'favorites', product.id);
     const alreadyFavorited = favoriteIds.has(product.id);
+    const nextFavorites = new Set(favoriteIds);
+    if (alreadyFavorited) {
+      nextFavorites.delete(product.id);
+    } else {
+      nextFavorites.add(product.id);
+    }
+    setFavoriteIds(nextFavorites);
+    writeStoredFavorites(nextFavorites);
+    showToast(
+      alreadyFavorited
+        ? `${product.name} dihapus dari favorit.`
+        : `${product.name} ditambahkan ke favorit.`,
+    );
+
+    if (!user || !user.emailVerified) {
+      return;
+    }
 
     setFavoriteBusy(true);
     try {
+      const favRef = doc(db, 'users', user.uid, 'favorites', product.id);
       if (alreadyFavorited) {
         await deleteDoc(favRef);
-        showToast(`${product.name} dihapus dari favorit.`);
       } else {
         await setDoc(favRef, {
           userId: user.uid,
           productId: product.id,
           createdAt: serverTimestamp(),
         });
-        showToast(`${product.name} ditambahkan ke favorit.`);
       }
     } catch (error) {
-      handleFirestoreError(
-        error,
-        alreadyFavorited ? OperationType.DELETE : OperationType.WRITE,
-        favPath,
-      );
+      console.warn('Gagal menyinkronkan favorit ke Firestore:', error);
     } finally {
       setFavoriteBusy(false);
     }
   };
 
   const handleUpdateQty = (productId: string, delta: number) => {
+    const product = catalogProducts.find((p) => p.id === productId);
+    const availableStock = product ? getProductStock(product, stockOverrides) : 99;
+
     setCart((prev) => {
       const nextQty = (prev[productId] ?? 0) + delta;
       if (nextQty <= 0) {
         const copy = { ...prev };
         delete copy[productId];
         return copy;
+      }
+      if (delta > 0 && nextQty > availableStock) {
+        showToast(`Stok tersisa hanya ${availableStock} botol.`);
+        return { ...prev, [productId]: Math.max(1, availableStock) };
       }
       return { ...prev, [productId]: nextQty };
     });
@@ -256,6 +391,33 @@ function Storefront() {
       const copy = { ...prev };
       delete copy[productId];
       return copy;
+    });
+  };
+
+  const handleOrderSuccess = (_orderId: string, orderedItems: OrderItem[]) => {
+    setCart({});
+    setStockOverrides((prev) => {
+      const next = { ...prev };
+      orderedItems.forEach((item) => {
+        const product = catalogProducts.find((p) => p.id === item.productId);
+        const currentStock = product
+          ? getProductStock(product, prev)
+          : prev[item.productId] ?? 15;
+        const updatedStock = Math.max(0, currentStock - Math.max(1, item.quantity));
+        next[item.productId] = updatedStock;
+
+        if (isAdmin && firestoreProducts.some((fp) => fp.id === item.productId)) {
+          void updateDoc(doc(db, 'products', item.productId), {
+            stock: updatedStock,
+            sold: Math.floor((product?.sold ?? 0) + item.quantity),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {
+            // Firestore stock update is best-effort
+          });
+        }
+      });
+      writeStoredStockOverrides(next);
+      return next;
     });
   };
 
@@ -292,6 +454,7 @@ function Storefront() {
         onLogin={() => void loginWithGoogle()}
         onOpenAccount={() => setAccountOpen(true)}
         onOpenCart={() => setCartOpen(true)}
+        onSelectCategory={handleSelectNavbarCategory}
       />
 
       <div className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 pt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#645a56]">
@@ -329,7 +492,7 @@ function Storefront() {
               Wangi yang bercerita tentangmu.
             </h1>
             <p className="text-sm text-[#e1d5d0] leading-relaxed mt-5 max-w-md">
-              Temukan aroma istimewa untuk setiap suasana. Koleksi parfum elegan dengan karakter yang tak mudah dilupakan.
+              Temukan aroma istimewa untuk setiap suasana. Koleksi parfum elegan untuk pria dan wanita dengan karakter yang tak mudah dilupakan.
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <a
@@ -339,6 +502,20 @@ function Storefront() {
                 <span>Jelajahi Koleksi</span>
                 <ArrowUpRight className="w-4 h-4" />
               </a>
+              <button
+                type="button"
+                onClick={() => handleSelectNavbarCategory('Pria')}
+                className="px-4 py-3.5 border border-[#d4b184]/40 hover:bg-white/10 text-[#f7eee5] text-xs font-semibold tracking-wider uppercase rounded-md transition-colors cursor-pointer"
+              >
+                Pria
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectNavbarCategory('Wanita')}
+                className="px-4 py-3.5 border border-[#d4b184]/40 hover:bg-white/10 text-[#f7eee5] text-xs font-semibold tracking-wider uppercase rounded-md transition-colors cursor-pointer"
+              >
+                Wanita
+              </button>
             </div>
           </div>
 
@@ -370,7 +547,7 @@ function Storefront() {
           <div className="bg-[#fffdfa] p-6 text-center">
             <h2 className="font-serif text-xl font-semibold text-[#211b1b]">Aroma Pilihan</h2>
             <p className="text-xs text-[#746962] mt-1">
-              Koleksi terkurasi untuk berbagai karakter harian dan malam
+              Koleksi terkurasi untuk pria dan wanita pada aktivitas harian maupun malam
             </p>
           </div>
           <div className="bg-[#fffdfa] p-6 text-center">
@@ -458,7 +635,7 @@ function Storefront() {
               </p>
               <p className="text-xs text-[#746962]">
                 {categoryFilter === 'Favorit'
-                  ? 'Klik gambar atau nama parfum lalu pilih Favorit untuk menyimpannya di sini.'
+                  ? 'Klik ikon hati pada kartu parfum atau halaman detail untuk menyimpannya di sini.'
                   : 'Coba ubah kata kunci pencarian atau pilih kategori aroma lain.'}
               </p>
             </div>
@@ -468,15 +645,22 @@ function Storefront() {
                 <ProductCard
                   key={product.id}
                   product={product}
+                  stock={getProductStock(product, stockOverrides)}
                   isFavorite={favoriteIds.has(product.id)}
                   onSelectProduct={setSelectedProduct}
+                  onToggleFavorite={(item) => void handleToggleFavorite(item)}
                 />
               ))}
             </div>
           )}
         </section>
 
-        <AdminPanel products={firestoreProducts} onShowToast={showToast} />
+        <AdminPanel
+          products={firestoreProducts}
+          stockMap={stockOverrides}
+          onUpdateStock={handleUpdateStockOverride}
+          onShowToast={showToast}
+        />
       </main>
 
       <footer className="bg-[#211b1b] text-[#e9ddd2] py-10 px-6 text-center">
@@ -492,6 +676,7 @@ function Storefront() {
 
       <ProductDetailModal
         product={selectedProduct}
+        stock={selectedProduct ? getProductStock(selectedProduct, stockOverrides) : 0}
         isFavorite={selectedProduct ? favoriteIds.has(selectedProduct.id) : false}
         favoriteBusy={favoriteBusy}
         onClose={() => setSelectedProduct(null)}
@@ -504,10 +689,11 @@ function Storefront() {
       <CartCheckoutDrawer
         open={cartOpen}
         items={cartEntries}
+        stockMap={stockOverrides}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
-        onOrderSuccess={() => setCart({})}
+        onOrderSuccess={handleOrderSuccess}
         onShowToast={showToast}
       />
 

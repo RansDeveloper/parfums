@@ -58,7 +58,7 @@ service cloud.firestore {
 
     function isValidProduct(data) {
       return data.keys().hasAll(['name', 'category', 'price', 'sold', 'rating', 'reviews', 'desc', 'image', 'tag', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'category', 'price', 'sold', 'rating', 'reviews', 'desc', 'image', 'tag', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'category', 'price', 'sold', 'rating', 'reviews', 'desc', 'image', 'tag', 'stock', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
         && data.price is number && data.price >= 0 && data.price <= 1000000000
@@ -68,18 +68,20 @@ service cloud.firestore {
         && data.desc is string && data.desc.size() <= 400
         && data.image is string && data.image.size() <= 500
         && data.tag is string && data.tag.size() <= 40
+        && (!('stock' in data) || (data.stock is int && data.stock >= 0 && data.stock <= 1000000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidProductReview(data) {
       return data.keys().hasAll(['productId', 'authorUid', 'authorName', 'rating', 'comment', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['productId', 'authorUid', 'authorName', 'rating', 'comment', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['productId', 'authorUid', 'authorName', 'rating', 'comment', 'photoUrl', 'createdAt', 'updatedAt'])
         && data.productId is string && isValidId(data.productId)
         && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
         && data.rating is int && data.rating >= 1 && data.rating <= 5
         && data.comment is string && data.comment.size() >= 3 && data.comment.size() <= 400
+        && isValidOptionalString(data, 'photoUrl', 150000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -227,7 +229,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           // Action: Admin catalog edit
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'sold', 'rating', 'reviews', 'desc', 'image', 'tag', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'sold', 'rating', 'reviews', 'desc', 'image', 'tag', 'stock', 'updatedAt'])
         );
       allow delete: if isAdmin() && isValidId(productId);
 
@@ -250,7 +252,7 @@ service cloud.firestore {
           && incoming().authorUid == existing().authorUid
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'rating', 'comment', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'rating', 'comment', 'photoUrl', 'updatedAt']);
         allow delete: if isVerifiedUser()
           && isValidId(productId)
           && isValidId(reviewId)

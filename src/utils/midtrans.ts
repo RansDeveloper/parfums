@@ -180,11 +180,20 @@ export async function openMidtransSnap(
   }
 
   return await new Promise<MidtransSnapOutcome>((resolve) => {
-    window.snap!.pay(snapToken, {
-      onSuccess: (result) => resolve({ outcome: 'success', result }),
-      onPending: (result) => resolve({ outcome: 'pending', result }),
-      onError: (result) => resolve({ outcome: 'error', result }),
-      onClose: () => resolve({ outcome: 'close' }),
-    });
+    try {
+      window.snap!.pay(snapToken, {
+        onSuccess: (result) => resolve({ outcome: 'success', result }),
+        onPending: (result) => resolve({ outcome: 'pending', result }),
+        onError: (result) => resolve({ outcome: 'error', result }),
+        onClose: () => resolve({ outcome: 'close' }),
+      });
+    } catch (err) {
+      resolve({
+        outcome: 'error',
+        result: {
+          status_message: err instanceof Error ? err.message : 'Gagal membuka Midtrans Snap.',
+        },
+      });
+    }
   });
 }

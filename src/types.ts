@@ -16,6 +16,7 @@ export const LIMITS = {
   MAX_SNAP_TOKEN_LENGTH: 256,
   MAX_REDIRECT_URL_LENGTH: 500,
   MAX_PAID_AT_LENGTH: 64,
+  MAX_REVIEW_PHOTO_LENGTH: 150000,
 } as const;
 
 export const COURIER_OPTIONS = [
@@ -74,6 +75,7 @@ export interface Product {
   desc: string;
   image: string;
   tag: string;
+  stock?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -130,6 +132,7 @@ export interface ProductReview {
   authorName: string;
   rating: number;
   comment: string;
+  photoUrl?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -218,4 +221,83 @@ export function buildDanaWhatsAppMessage(order: DanaWhatsAppOrderInput): string 
 export function buildDanaWhatsAppUrl(order: DanaWhatsAppOrderInput): string {
   const message = buildDanaWhatsAppMessage(order);
   return `https://wa.me/${ADMIN_WHATSAPP_WA_NUMBER}?text=${encodeURIComponent(message)}`;
+}
+
+export function getProductAudience(
+  product: Pick<Product, 'id' | 'name' | 'category' | 'desc' | 'tag'>,
+): 'Pria' | 'Wanita' | 'Unisex' {
+  const cat = `${product.category ?? ''} ${product.tag ?? ''}`.toLowerCase();
+  if (cat.includes('unisex')) return 'Unisex';
+  const hasPria = /\b(pria|men|man|masculine|cowok)\b/.test(cat);
+  const hasWanita = /\b(wanita|women|woman|feminine|cewek)\b/.test(cat);
+  if (hasPria && !hasWanita) return 'Pria';
+  if (hasWanita && !hasPria) return 'Wanita';
+  if (hasPria && hasWanita) return 'Unisex';
+
+  const idOrName = `${product.id ?? ''} ${product.name ?? ''} ${cat}`.toLowerCase();
+  if (
+    idOrName.includes('noir') ||
+    idOrName.includes('oud') ||
+    idOrName.includes('woody') ||
+    idOrName.includes('citrus')
+  ) {
+    return 'Pria';
+  }
+  if (
+    idOrName.includes('velvet') ||
+    idOrName.includes('rose') ||
+    idOrName.includes('bloom') ||
+    idOrName.includes('muse') ||
+    idOrName.includes('floral')
+  ) {
+    return 'Wanita';
+  }
+  return 'Unisex';
+}
+
+export function matchesCategoryFilter(
+  product: Pick<Product, 'id' | 'name' | 'category' | 'desc' | 'tag'>,
+  filter: string,
+): boolean {
+  if (filter === 'Semua') return true;
+  if (filter === 'Pria') {
+    const audience = getProductAudience(product);
+    return audience === 'Pria' || audience === 'Unisex';
+  }
+  if (filter === 'Wanita') {
+    const audience = getProductAudience(product);
+    return audience === 'Wanita' || audience === 'Unisex';
+  }
+  return (product.category ?? '').toLowerCase().includes(filter.toLowerCase());
+}
+
+const DEFAULT_STOCK_BY_ID: Record<string, number> = {
+  'velvet-rose': 18,
+  'noir-intense': 14,
+  'blooming-muse': 22,
+  'oud-prestige': 9,
+  'pure-serenity': 16,
+  'amber-dusk': 0,
+  'citrus-blanc': 15,
+  'midnight-bloom': 11,
+};
+
+export function getProductStock(
+  product: Pick<Product, 'id' | 'stock' | 'tag'>,
+  stockOverrides?: Record<string, number>,
+): number {
+  if (stockOverrides && typeof stockOverrides[product.id] === 'number') {
+    return Math.max(0, Math.floor(stockOverrides[product.id]));
+  }
+  if (typeof product.stock === 'number' && Number.isFinite(product.stock)) {
+    return Math.max(0, Math.floor(product.stock));
+  }
+  const tagLower = (product.tag ?? '').toLowerCase();
+  if (tagLower.includes('habis') || tagLower.includes('sold out')) {
+    return 0;
+  }
+  if (product.id in DEFAULT_STOCK_BY_ID) {
+    return DEFAULT_STOCK_BY_ID[product.id];
+  }
+  return 15;
 }

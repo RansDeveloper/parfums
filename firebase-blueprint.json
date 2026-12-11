@@ -108,6 +108,10 @@
           "description": "Editorial tag such as Best seller or Signature",
           "maxLength": 40
         },
+        "stock": {
+          "type": "integer",
+          "description": "Available product stock quantity"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -153,6 +157,11 @@
           "description": "Review text",
           "minLength": 3,
           "maxLength": 400
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional review photo URL or compressed image data URI",
+          "maxLength": 150000
         },
         "createdAt": {
           "type": "string",

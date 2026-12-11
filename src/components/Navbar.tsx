@@ -10,6 +10,7 @@ interface NavbarProps {
   onLogin: () => void;
   onOpenAccount: () => void;
   onOpenCart: () => void;
+  onSelectCategory?: (category: 'Semua' | 'Pria' | 'Wanita') => void;
 }
 
 export function Navbar({
@@ -21,6 +22,7 @@ export function Navbar({
   onLogin,
   onOpenAccount,
   onOpenCart,
+  onSelectCategory,
 }: NavbarProps) {
   return (
     <header className="sticky top-0 z-30 bg-[#fffdfa]/95 backdrop-blur-md border-b border-[#eee6dc]">
@@ -33,12 +35,27 @@ export function Navbar({
         </a>
 
         <nav className="hidden md:flex items-center gap-6 text-[13px] font-medium text-[#5e5552]">
-          <a
-            href="#produk"
-            className="hover:text-[#713b45] transition-colors whitespace-nowrap shrink-0"
+          <button
+            type="button"
+            onClick={() => onSelectCategory?.('Semua')}
+            className="hover:text-[#713b45] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Koleksi
-          </a>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectCategory?.('Pria')}
+            className="hover:text-[#713b45] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Parfum Pria
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectCategory?.('Wanita')}
+            className="hover:text-[#713b45] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Parfum Wanita
+          </button>
           <a
             href="#tentang"
             className="hover:text-[#713b45] transition-colors whitespace-nowrap shrink-0"

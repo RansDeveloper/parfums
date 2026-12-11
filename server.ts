@@ -92,8 +92,7 @@ function getMidtransSettings(overrideProduction?: boolean) {
     clientKey.startsWith('Mid-') &&
     !hasSandboxPrefix;
 
-  const isEnvExplicit =
-    hasSandboxPrefix || rawProd === 'true' || rawProd === 'false';
+  const isEnvExplicit = hasSandboxPrefix;
 
   let isProduction: boolean;
   if (typeof overrideProduction === 'boolean') {

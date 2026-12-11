@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
@@ -15,7 +16,7 @@ import {
 } from 'lucide-react';
 import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db } from '../firebase';
 import {
   ADMIN_WHATSAPP_NUMBER,
   buildDanaWhatsAppMessage,
@@ -24,11 +25,13 @@ import {
   DANA_PAYMENT_METHOD,
   formatPaymentStatusLabel,
   formatRupiah,
+  getProductStock,
   LIMITS,
   MIDTRANS_PAYMENT_METHOD,
   PAYMENT_METHODS,
   sanitizeText,
   type Order,
+  type OrderItem,
   type OrderStatus,
   type PaymentMethod,
   type PaymentStatus,
@@ -41,6 +44,7 @@ import {
   openMidtransSnap,
   verifyMidtransStatus,
   type MidtransConfigResponse,
+  type MidtransVerifyResponse,
 } from '../utils/midtrans';
 import {
   MidtransPaymentModal,
@@ -55,10 +59,11 @@ export interface CartEntry {
 interface CartCheckoutDrawerProps {
   open: boolean;
   items: CartEntry[];
+  stockMap: Record<string, number>;
   onClose: () => void;
   onUpdateQty: (productId: string, delta: number) => void;
   onRemoveItem: (productId: string) => void;
-  onOrderSuccess: (orderId: string) => void;
+  onOrderSuccess: (orderId: string, orderedItems: OrderItem[]) => void;
   onShowToast: (message: string) => void;
 }
 
@@ -68,11 +73,14 @@ interface ConfirmedReceiptState {
   courier: string;
   payment: PaymentMethod;
   email: string;
+  customerName: string;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
   midtransOrderId?: string;
   midtransSnapToken?: string;
   midtransRedirectUrl?: string;
+  midtransSnapJsUrl?: string;
+  midtransIsProduction?: boolean;
   midtransPaymentType?: string;
   midtransTransactionId?: string;
   gatewayError?: string;
@@ -83,6 +91,7 @@ interface ConfirmedReceiptState {
 export function CartCheckoutDrawer({
   open,
   items,
+  stockMap,
   onClose,
   onUpdateQty,
   onRemoveItem,
@@ -149,13 +158,29 @@ export function CartCheckoutDrawer({
   const total = subtotal + shipping;
   const isMidtransSelected = payment === MIDTRANS_PAYMENT_METHOD;
 
+  const hasStockIssue = items.some((entry) => {
+    const available = getProductStock(entry.product, stockMap);
+    return available <= 0 || entry.quantity > available;
+  });
+
+  const updateOrderDocSafe = async (
+    orderId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> => {
+    try {
+      await updateDoc(doc(db, 'orders', orderId), payload);
+    } catch (error) {
+      console.error(`Gagal memperbarui pesanan orders/${orderId}:`, error);
+    }
+  };
+
   const syncVerifiedStatusToOrder = async (
     orderId: string,
     idToken: string,
     midtransOrderId?: string,
   ) => {
     const verified = await verifyMidtransStatus(idToken, orderId, midtransOrderId);
-    const updatePayload: Record<string, unknown> = {
+    await updateOrderDocSafe(orderId, {
       status: verified.mappedOrderStatus,
       paymentStatus: verified.paymentStatus,
       midtransOrderId: sanitizeText(verified.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
@@ -172,13 +197,7 @@ export function CartCheckoutDrawer({
         LIMITS.MAX_PAID_AT_LENGTH,
       ),
       updatedAt: serverTimestamp(),
-    };
-
-    try {
-      await updateDoc(doc(db, 'orders', orderId), updatePayload);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
-    }
+    });
 
     setConfirmedReceipt((prev) =>
       prev && prev.orderId === orderId
@@ -202,21 +221,43 @@ export function CartCheckoutDrawer({
     snapToken: string,
     midtransOrderId: string,
     cfg: MidtransConfigResponse,
+    meta: { total: number; email: string; customerName: string },
   ) => {
     if (!user) return;
     const outcome = await openMidtransSnap(snapToken, cfg);
     const idToken = await user.getIdToken();
-    const verified = await syncVerifiedStatusToOrder(orderId, idToken, midtransOrderId);
 
-    if (outcome.outcome === 'success' || verified.paymentStatus === 'paid') {
-      onShowToast('Pembayaran Midtrans berhasil dan terverifikasi.');
-    } else if (outcome.outcome === 'pending' || verified.paymentStatus === 'pending') {
-      onShowToast('Menunggu penyelesaian pembayaran di Midtrans.');
-    } else if (outcome.outcome === 'error' || verified.paymentStatus === 'failed') {
-      onShowToast('Pembayaran Midtrans gagal. Silakan coba lagi.');
-    } else {
-      onShowToast('Jendela pembayaran ditutup. Anda dapat melanjutkan bayar kapan saja.');
+    let verified: MidtransVerifyResponse | null = null;
+    try {
+      verified = await syncVerifiedStatusToOrder(orderId, idToken, midtransOrderId);
+    } catch (err) {
+      console.warn('Verifikasi status Midtrans gagal:', err);
     }
+
+    if (outcome.outcome === 'success' || verified?.paymentStatus === 'paid') {
+      onShowToast('Pembayaran Midtrans berhasil dan terverifikasi.');
+      return;
+    }
+
+    if (outcome.outcome === 'pending' || verified?.paymentStatus === 'pending') {
+      onShowToast('Menunggu penyelesaian pembayaran di Midtrans.');
+      return;
+    }
+
+    if (outcome.outcome === 'error' || verified?.paymentStatus === 'failed') {
+      const reason = outcome.result?.status_message || 'Kendala dari jendela Snap Midtrans';
+      setSandboxModalOrder({
+        orderId,
+        midtransOrderId,
+        total: meta.total,
+        email: meta.email,
+        customerName: meta.customerName,
+        notice: `Popup pembayaran dialihkan karena Midtrans Snap mengembalikan kendala (${reason}). Pilih metode di bawah untuk menyelesaikan pembayaran.`,
+      });
+      return;
+    }
+
+    onShowToast('Jendela pembayaran ditutup. Anda dapat melanjutkan bayar kapan saja.');
   };
 
   const handleSandboxModalComplete = async (result: SandboxPaymentResult) => {
@@ -239,19 +280,15 @@ export function CartCheckoutDrawer({
       LIMITS.MAX_PAID_AT_LENGTH,
     );
 
-    try {
-      await updateDoc(doc(db, 'orders', activeOrder.orderId), {
-        status: nextStatus,
-        paymentStatus: nextPaymentStatus,
-        midtransOrderId: sanitizeText(activeOrder.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
-        midtransTransactionId: txId,
-        midtransPaymentType: paymentType,
-        paidAt,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `orders/${activeOrder.orderId}`);
-    }
+    await updateOrderDocSafe(activeOrder.orderId, {
+      status: nextStatus,
+      paymentStatus: nextPaymentStatus,
+      midtransOrderId: sanitizeText(activeOrder.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+      midtransTransactionId: txId,
+      midtransPaymentType: paymentType,
+      paidAt,
+      updatedAt: serverTimestamp(),
+    });
 
     setConfirmedReceipt((prev) =>
       prev && prev.orderId === activeOrder.orderId
@@ -300,7 +337,24 @@ export function CartCheckoutDrawer({
       return;
     }
 
-    const boundedItems = items.slice(0, LIMITS.MAX_ORDER_ITEMS).map((entry) => ({
+    const outOfStockItem = items.find((entry) => getProductStock(entry.product, stockMap) <= 0);
+    if (outOfStockItem) {
+      onShowToast(
+        `Stok "${outOfStockItem.product.name}" sedang habis (0). Hapus dari keranjang untuk melanjutkan.`,
+      );
+      return;
+    }
+
+    const overStockItem = items.find(
+      (entry) => entry.quantity > getProductStock(entry.product, stockMap),
+    );
+    if (overStockItem) {
+      const avail = getProductStock(overStockItem.product, stockMap);
+      onShowToast(`Stok "${overStockItem.product.name}" tersisa ${avail} botol.`);
+      return;
+    }
+
+    const boundedItems: OrderItem[] = items.slice(0, LIMITS.MAX_ORDER_ITEMS).map((entry) => ({
       productId: entry.product.id,
       name: sanitizeText(entry.product.name, LIMITS.MAX_NAME_LENGTH),
       price: Number(entry.product.price),
@@ -341,7 +395,9 @@ export function CartCheckoutDrawer({
         const docRef = await addDoc(collection(db, 'orders'), orderPayload);
         docId = docRef.id;
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, 'orders');
+        console.error('Gagal membuat pesanan:', error);
+        onShowToast('Gagal mencatat pesanan ke Firestore. Periksa koneksi dan coba lagi.');
+        return;
       }
 
       if (saveAddressAsDefault) {
@@ -374,6 +430,7 @@ export function CartCheckoutDrawer({
         courier: courierLabel,
         payment,
         email: user.email,
+        customerName: cleanName,
         status: initialStatus,
         paymentStatus: 'unpaid',
         danaMessage: isDana ? buildDanaWhatsAppMessage(danaInput) : undefined,
@@ -381,7 +438,7 @@ export function CartCheckoutDrawer({
       };
 
       setConfirmedReceipt(baseReceipt);
-      onOrderSuccess(docId);
+      onOrderSuccess(docId, boundedItems);
 
       if (!isMidtransSelected) {
         onShowToast(
@@ -396,15 +453,11 @@ export function CartCheckoutDrawer({
 
         if (!cfg.configured) {
           const sandboxMidtransId = `${docId.slice(0, 32)}-${Date.now().toString(36)}`.slice(0, 50);
-          try {
-            await updateDoc(doc(db, 'orders', docId), {
-              midtransOrderId: sanitizeText(sandboxMidtransId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
-              paymentStatus: 'pending',
-              updatedAt: serverTimestamp(),
-            });
-          } catch (error) {
-            handleFirestoreError(error, OperationType.UPDATE, `orders/${docId}`);
-          }
+          await updateOrderDocSafe(docId, {
+            midtransOrderId: sanitizeText(sandboxMidtransId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+            paymentStatus: 'pending',
+            updatedAt: serverTimestamp(),
+          });
 
           setConfirmedReceipt((prev) =>
             prev
@@ -429,17 +482,22 @@ export function CartCheckoutDrawer({
         const idToken = await user.getIdToken();
         const tx = await createMidtransTransaction(idToken, docId);
 
-        try {
-          await updateDoc(doc(db, 'orders', docId), {
-            midtransOrderId: sanitizeText(tx.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
-            midtransSnapToken: sanitizeText(tx.token, LIMITS.MAX_SNAP_TOKEN_LENGTH),
-            midtransRedirectUrl: sanitizeText(tx.redirectUrl, LIMITS.MAX_REDIRECT_URL_LENGTH),
-            paymentStatus: 'pending',
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `orders/${docId}`);
-        }
+        await updateOrderDocSafe(docId, {
+          midtransOrderId: sanitizeText(tx.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
+          midtransSnapToken: sanitizeText(tx.token, LIMITS.MAX_SNAP_TOKEN_LENGTH),
+          midtransRedirectUrl: sanitizeText(tx.redirectUrl, LIMITS.MAX_REDIRECT_URL_LENGTH),
+          paymentStatus: 'pending',
+          updatedAt: serverTimestamp(),
+        });
+
+        const snapCfg: MidtransConfigResponse = tx.snapJsUrl
+          ? {
+              ...cfg,
+              snapJsUrl: tx.snapJsUrl,
+              isProduction: tx.isProduction ?? cfg.isProduction,
+            }
+          : cfg;
+        setMidtransConfig(snapCfg);
 
         setConfirmedReceipt((prev) =>
           prev
@@ -449,20 +507,17 @@ export function CartCheckoutDrawer({
                 midtransOrderId: tx.midtransOrderId,
                 midtransSnapToken: tx.token,
                 midtransRedirectUrl: tx.redirectUrl,
+                midtransSnapJsUrl: snapCfg.snapJsUrl,
+                midtransIsProduction: snapCfg.isProduction,
               }
             : prev,
         );
 
-        const snapCfg = tx.snapJsUrl
-          ? {
-              ...cfg,
-              snapJsUrl: tx.snapJsUrl,
-              isProduction: tx.isProduction ?? cfg.isProduction,
-            }
-          : cfg;
-        setMidtransConfig(snapCfg);
-
-        await launchSnapPayment(docId, tx.token, tx.midtransOrderId, snapCfg);
+        await launchSnapPayment(docId, tx.token, tx.midtransOrderId, snapCfg, {
+          total,
+          email: user.email,
+          customerName: cleanName,
+        });
       } catch (midtransError) {
         const msg =
           midtransError instanceof Error
@@ -484,7 +539,7 @@ export function CartCheckoutDrawer({
           total,
           email: user.email,
           customerName: cleanName,
-          notice: `Popup Sandbox ditampilkan karena gateway live mengembalikan kendala: ${msg}`,
+          notice: `Popup pembayaran alternatif ditampilkan karena gateway mengembalikan kendala: ${msg}`,
         });
       }
     } finally {
@@ -508,7 +563,7 @@ export function CartCheckoutDrawer({
           midtransOrderId: fallbackMidtransId,
           total: confirmedReceipt.total,
           email: confirmedReceipt.email,
-          customerName: customerName || profile?.displayName || user.displayName || 'Pelanggan',
+          customerName: confirmedReceipt.customerName || customerName || user.displayName || 'Pelanggan',
         });
         return;
       }
@@ -517,7 +572,13 @@ export function CartCheckoutDrawer({
 
       let snapToken = confirmedReceipt.midtransSnapToken;
       let midtransOrderId = confirmedReceipt.midtransOrderId;
-      let snapCfg = cfg;
+      let snapCfg: MidtransConfigResponse = confirmedReceipt.midtransSnapJsUrl
+        ? {
+            ...cfg,
+            snapJsUrl: confirmedReceipt.midtransSnapJsUrl,
+            isProduction: confirmedReceipt.midtransIsProduction ?? cfg.isProduction,
+          }
+        : cfg;
 
       if (!snapToken || !midtransOrderId) {
         const tx = await createMidtransTransaction(idToken, confirmedReceipt.orderId);
@@ -532,7 +593,7 @@ export function CartCheckoutDrawer({
           setMidtransConfig(snapCfg);
         }
 
-        await updateDoc(doc(db, 'orders', confirmedReceipt.orderId), {
+        await updateOrderDocSafe(confirmedReceipt.orderId, {
           midtransOrderId: sanitizeText(tx.midtransOrderId, LIMITS.MAX_MIDTRANS_ID_LENGTH),
           midtransSnapToken: sanitizeText(tx.token, LIMITS.MAX_SNAP_TOKEN_LENGTH),
           midtransRedirectUrl: sanitizeText(tx.redirectUrl, LIMITS.MAX_REDIRECT_URL_LENGTH),
@@ -547,13 +608,25 @@ export function CartCheckoutDrawer({
                 midtransOrderId: tx.midtransOrderId,
                 midtransSnapToken: tx.token,
                 midtransRedirectUrl: tx.redirectUrl,
+                midtransSnapJsUrl: snapCfg.snapJsUrl,
+                midtransIsProduction: snapCfg.isProduction,
                 gatewayError: undefined,
               }
             : prev,
         );
       }
 
-      await launchSnapPayment(confirmedReceipt.orderId, snapToken, midtransOrderId, snapCfg);
+      await launchSnapPayment(
+        confirmedReceipt.orderId,
+        snapToken,
+        midtransOrderId,
+        snapCfg,
+        {
+          total: confirmedReceipt.total,
+          email: confirmedReceipt.email,
+          customerName: confirmedReceipt.customerName || customerName || user.displayName || 'Pelanggan',
+        },
+      );
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Gagal membuka pembayaran Midtrans.';
       const fallbackMidtransId =
@@ -565,8 +638,8 @@ export function CartCheckoutDrawer({
         midtransOrderId: fallbackMidtransId,
         total: confirmedReceipt.total,
         email: confirmedReceipt.email,
-        customerName: customerName || profile?.displayName || user.displayName || 'Pelanggan',
-        notice: `Popup Sandbox ditampilkan karena gateway live mengembalikan kendala: ${msg}`,
+        customerName: confirmedReceipt.customerName || customerName || user.displayName || 'Pelanggan',
+        notice: `Popup pembayaran alternatif ditampilkan karena gateway mengembalikan kendala: ${msg}`,
       });
     } finally {
       setSyncingPayment(false);
@@ -580,7 +653,7 @@ export function CartCheckoutDrawer({
       const cfg = midtransConfig ?? (await fetchMidtransConfig());
       setMidtransConfig(cfg);
       if (!cfg.configured) {
-        onShowToast('Mode Sandbox aktif. Klik "Bayar via Midtrans" untuk memilih metode dan menyelesaikan pembayaran.');
+        onShowToast('Klik "Bayar via Midtrans" untuk memilih metode dan menyelesaikan pembayaran.');
         return;
       }
 
@@ -834,55 +907,74 @@ export function CartCheckoutDrawer({
           ) : (
             <>
               <div className="divide-y divide-[#eee6dc] border-b border-[#eee6dc]">
-                {items.map((entry) => (
-                  <div key={entry.product.id} className="py-4 flex items-center justify-between gap-4">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] uppercase tracking-wider text-[#b58a55] font-semibold">
-                        {entry.product.category}
-                      </p>
-                      <h3 className="font-serif text-lg font-semibold text-[#211b1b] truncate">
-                        {entry.product.name}
-                      </h3>
-                      <p className="text-xs text-[#645a56] tabular-nums">
-                        {formatRupiah(entry.product.price)} / botol
-                      </p>
-                    </div>
+                {items.map((entry) => {
+                  const available = getProductStock(entry.product, stockMap);
+                  const isOut = available <= 0;
+                  const exceeds = entry.quantity > available;
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div className="inline-flex items-center border border-[#e6dbce] rounded-md bg-[#faf7f2]">
-                        <button
-                          type="button"
-                          onClick={() => onUpdateQty(entry.product.id, -1)}
-                          className="p-2 text-[#211b1b] hover:bg-[#efe7dd] cursor-pointer"
-                          aria-label={`Kurangi ${entry.product.name}`}
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="px-3 text-xs font-semibold tabular-nums">
-                          {entry.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onUpdateQty(entry.product.id, 1)}
-                          className="p-2 text-[#211b1b] hover:bg-[#efe7dd] cursor-pointer"
-                          aria-label={`Tambah ${entry.product.name}`}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
+                  return (
+                    <div key={entry.product.id} className="py-4 flex items-center justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] uppercase tracking-wider text-[#b58a55] font-semibold">
+                          {entry.product.category}
+                        </p>
+                        <h3 className="font-serif text-lg font-semibold text-[#211b1b] truncate">
+                          {entry.product.name}
+                        </h3>
+                        <p className="text-xs text-[#645a56] tabular-nums">
+                          {formatRupiah(entry.product.price)} / botol ·{' '}
+                          <span className={isOut || exceeds ? 'text-[#a33] font-semibold' : ''}>
+                            {isOut ? 'Stok Habis (0)' : `Stok: ${available}`}
+                          </span>
+                        </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => onRemoveItem(entry.product.id)}
-                        className="p-2 text-[#a33] hover:bg-[#f8e9e7] rounded-md cursor-pointer"
-                        aria-label={`Hapus ${entry.product.name}`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="inline-flex items-center border border-[#e6dbce] rounded-md bg-[#faf7f2]">
+                          <button
+                            type="button"
+                            onClick={() => onUpdateQty(entry.product.id, -1)}
+                            className="p-2 text-[#211b1b] hover:bg-[#efe7dd] cursor-pointer"
+                            aria-label={`Kurangi ${entry.product.name}`}
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="px-3 text-xs font-semibold tabular-nums">
+                            {entry.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isOut || entry.quantity >= available}
+                            onClick={() => onUpdateQty(entry.product.id, 1)}
+                            className="p-2 text-[#211b1b] hover:bg-[#efe7dd] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            aria-label={`Tambah ${entry.product.name}`}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onRemoveItem(entry.product.id)}
+                          className="p-2 text-[#a33] hover:bg-[#f8e9e7] rounded-md cursor-pointer"
+                          aria-label={`Hapus ${entry.product.name}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
+
+              {hasStockIssue && (
+                <div className="bg-[#fdeceb] border border-[#f2c6c2] p-3.5 flex items-start gap-2.5 text-xs text-[#8d2f2f]">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Ada item dengan stok 0 (habis) atau melebihi stok tersedia. Hapus atau kurangi jumlah item sebelum checkout.
+                  </span>
+                </div>
+              )}
 
               {!user ? (
                 <div className="bg-[#f7f2ec] border border-[#e6dbce] p-5 space-y-3">
@@ -1020,7 +1112,7 @@ export function CartCheckoutDrawer({
                   {isMidtransSelected ? (
                     midtransConfig && !midtransConfig.configured ? (
                       <p className="text-[11px] leading-relaxed text-[#14467c] bg-[#eef5fc] px-3.5 py-2.5 border border-[#cfe0f3]">
-                        Popup pembayaran Midtrans (Sandbox Preview) siap digunakan: mendukung E-Wallet (GoPay, DANA, OVO, ShopeePay), QRIS, Virtual Account Bank, Kartu, Gerai Retail, dan PayLater.
+                        Popup pembayaran Midtrans siap digunakan: mendukung E-Wallet (GoPay, DANA, OVO, ShopeePay), QRIS, Virtual Account Bank, Kartu, Gerai Retail, dan PayLater.
                       </p>
                     ) : (
                       <p className="text-[11px] leading-relaxed text-[#355647] bg-[#eef5f1] px-3.5 py-2.5 border border-[#cfe0d7]">
@@ -1035,16 +1127,18 @@ export function CartCheckoutDrawer({
 
                   <button
                     type="submit"
-                    disabled={submitting}
-                    className="w-full py-3 bg-[#211b1b] hover:bg-[#713b45] text-white text-xs font-semibold tracking-wide rounded-md transition-colors cursor-pointer disabled:opacity-50"
+                    disabled={submitting || hasStockIssue}
+                    className="w-full py-3 bg-[#211b1b] hover:bg-[#713b45] text-white text-xs font-semibold tracking-wide rounded-md transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {submitting
                       ? isMidtransSelected
                         ? 'Menyiapkan Pembayaran Midtrans...'
                         : 'Menyiapkan Pesanan DANA...'
-                      : isMidtransSelected
-                        ? 'Buat Pesanan & Bayar via Midtrans'
-                        : `Buat Pesanan & Chat WhatsApp (${ADMIN_WHATSAPP_NUMBER})`}
+                      : hasStockIssue
+                        ? 'Periksa Stok Item di Keranjang'
+                        : isMidtransSelected
+                          ? 'Buat Pesanan & Bayar via Midtrans'
+                          : `Buat Pesanan & Chat WhatsApp (${ADMIN_WHATSAPP_NUMBER})`}
                   </button>
                 </form>
               )}
