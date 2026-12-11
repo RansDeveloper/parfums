@@ -29,9 +29,15 @@ export function Navbar({
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
         <a
           href="#top"
-          className="font-serif text-2xl font-bold tracking-[0.12em] text-[#211b1b] whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2.5 font-serif text-2xl font-bold tracking-[0.12em] text-[#211b1b] whitespace-nowrap shrink-0"
         >
-          High Parfums
+          <img
+            src="./favicon.svg"
+            alt=""
+            aria-hidden="true"
+            className="w-7 h-7 rounded-md shrink-0"
+          />
+          <span>High Parfums</span>
         </a>
 
         <nav className="hidden md:flex items-center gap-6 text-[13px] font-medium text-[#5e5552]">

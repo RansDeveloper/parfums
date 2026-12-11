@@ -459,18 +459,18 @@ function Storefront() {
 
       <div className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 pt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#645a56]">
         {!authReady ? (
-          <span>Memeriksa sesi Firebase Authentication...</span>
+          <span>Memeriksa sesi akun...</span>
         ) : user ? (
           <div className="flex flex-wrap items-center gap-2">
             <span>
-              Login Firebase sebagai{' '}
+              Masuk sebagai{' '}
               <strong className="text-[#211b1b]">{displayName}</strong> ({user.email})
               {isAdmin ? ' · Admin' : ''}
             </span>
           </div>
         ) : (
           <span>
-            Masuk dengan Google (Firebase Auth) untuk menyimpan profil pengiriman dan riwayat pesanan.
+            Masuk dengan Google untuk menyimpan profil pengiriman dan riwayat pesanan.
           </span>
         )}
         <button
@@ -542,7 +542,7 @@ function Storefront() {
       <main className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 pb-20 flex-1">
         <section
           id="tentang"
-          className="grid grid-cols-1 md:grid-cols-3 gap-px bg-[#eee6dc] border border-[#eee6dc] mt-7 mb-14"
+          className="grid grid-cols-1 md:grid-cols-2 gap-px bg-[#eee6dc] border border-[#eee6dc] mt-7 mb-14"
         >
           <div className="bg-[#fffdfa] p-6 text-center">
             <h2 className="font-serif text-xl font-semibold text-[#211b1b]">Aroma Pilihan</h2>
@@ -554,12 +554,6 @@ function Storefront() {
             <h2 className="font-serif text-xl font-semibold text-[#211b1b]">Packaging Aman</h2>
             <p className="text-xs text-[#746962] mt-1">
               Dikemas rapi dengan pelindung botol sebelum dikirim
-            </p>
-          </div>
-          <div className="bg-[#fffdfa] p-6 text-center">
-            <h2 className="font-serif text-xl font-semibold text-[#211b1b]">Akun Terhubung</h2>
-            <p className="text-xs text-[#746962] mt-1">
-              Login Google via Firebase Auth dengan riwayat pesanan otomatis
             </p>
           </div>
         </section>
